@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 import yaml
@@ -6,56 +6,102 @@ import yaml
 
 @dataclass
 class CaptureConfig:
-    fov_crop_ratio: float
-    fixed_crop_size: Optional[int]
-    use_dxcam: bool
-    raw_captures_dir: str
+    fov_crop_ratio: float = 0.4444
+    fixed_crop_size: Optional[int] = None
+    use_dxcam: bool = True
+    raw_captures_dir: str = "dataset/raw_captures"
 
 
 @dataclass
 class ModelConfig:
-    weights_path: str
-    img_size: int
-    conf_threshold: float
-    iou_threshold: float
+    weights_path: str = "auto"
+    img_size: int = 640
+    conf_threshold: float = 0.45
+    iou_threshold: float = 0.45
 
 
 @dataclass
 class AutoshotConfig:
-    shoot_cooldown: float
-    key_press_delay: float
-    hitbox_shrink_x: float
-    hitbox_shrink_y: float
-    min_width_for_shrink: int
-    default_enemy_class: int
-    sounds_dir: str
+    shoot_cooldown: float = 0.12
+    key_press_delay: float = 0.45
+    hitbox_shrink_x: float = 0.10
+    hitbox_shrink_y: float = 0.04
+    min_width_for_shrink: int = 18
+    default_enemy_class: int = 0
+    sounds_dir: str = "assets/sounds"
+
+
+@dataclass
+class RecorderConfig:
+    output_dir: str = "dataset/raw_session"
+    mode: str = "ct"
+    interval_sec: float = 0.5
+
+
+@dataclass
+class HotkeysConfig:
+    screenshot: str = "f1"
+    toggle_autoshot: str = "f2"
+    switch_enemy: str = "f3"
+    hold_trigger: str = "f4"
+    toggle_debug: str = "f5"
+    toggle_hud: str = "f6"
+    toggle_panel: str = "f7"
+    toggle_record: str = "f8"
+    switch_record_mode: str = "f9"
+
+
+@dataclass
+class UiConfig:
+    hud_visible: bool = True
+    hud_x: int = 20
+    hud_y: int = 20
+    hud_opacity: float = 0.85
+    x_anylabeling_path: str = ""
 
 
 @dataclass
 class TrainConfig:
-    data_yaml: str
-    base_model: str
-    epochs: int
-    batch: int
-    project: str
-    name: str
+    data_yaml: str = "dataset/data.yaml"
+    base_model: str = "yolo26s.pt"
+    epochs: int = 120
+    batch: int = 16
+    project: str = "runs/cs_detect"
+    name: str = "yolo26s_640"
 
 
 @dataclass
 class AppConfig:
-    capture: CaptureConfig
-    model: ModelConfig
-    autoshot: AutoshotConfig
-    train: TrainConfig
+    capture: CaptureConfig = field(default_factory=CaptureConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
+    autoshot: AutoshotConfig = field(default_factory=AutoshotConfig)
+    recorder: RecorderConfig = field(default_factory=RecorderConfig)
+    hotkeys: HotkeysConfig = field(default_factory=HotkeysConfig)
+    ui: UiConfig = field(default_factory=UiConfig)
+    train: TrainConfig = field(default_factory=TrainConfig)
 
 
 def load_config(path: str = "config.yaml") -> AppConfig:
-    with open(Path(path), "r", encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
+    cfg_path = Path(path)
+    if not cfg_path.exists():
+        cfg = AppConfig()
+        save_config(cfg, path)
+        return cfg
+
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
 
     return AppConfig(
-        capture=CaptureConfig(**raw["capture"]),
-        model=ModelConfig(**raw["model"]),
-        autoshot=AutoshotConfig(**raw["autoshot"]),
-        train=TrainConfig(**raw["train"]),
+        capture=CaptureConfig(**raw.get("capture", {})),
+        model=ModelConfig(**raw.get("model", {})),
+        autoshot=AutoshotConfig(**raw.get("autoshot", {})),
+        recorder=RecorderConfig(**raw.get("recorder", {})),
+        hotkeys=HotkeysConfig(**raw.get("hotkeys", {})),
+        ui=UiConfig(**raw.get("ui", {})),
+        train=TrainConfig(**raw.get("train", {})),
     )
+
+
+def save_config(cfg: AppConfig, path: str = "config.yaml") -> None:
+    with open(Path(path), "w", encoding="utf-8") as f:
+        yaml.safe_dump(asdict(cfg), f, sort_keys=False, allow_unicode=True)

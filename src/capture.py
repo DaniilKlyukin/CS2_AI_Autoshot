@@ -1,3 +1,4 @@
+import threading
 from typing import Optional
 import cv2
 import dxcam
@@ -13,10 +14,11 @@ class ScreenCapture:
         fixed_crop_size: Optional[int] = None,
         use_dxcam: bool = True,
     ):
-        self.sct = mss()
+        self._local = threading.local()
         self.camera = None
 
-        monitor = self.sct.monitors[1]
+        sct = self._get_sct()
+        monitor = sct.monitors[1]
         self.screen_width = monitor["width"]
         self.screen_height = monitor["height"]
 
@@ -34,7 +36,6 @@ class ScreenCapture:
             raw_size = int(fixed_crop_size)
         else:
             raw_size = int(round(self.screen_height * fov_crop_ratio))
-            # Округляем до чётного числа для ровного центрирования
             raw_size += raw_size % 2
 
         self.crop_size = min(raw_size, self.screen_width, self.screen_height)
@@ -56,15 +57,26 @@ class ScreenCapture:
             f"Кроп: {self.crop_size}x{self.crop_size} | DXCam: {self.camera is not None}"
         )
 
+    def _get_sct(self):
+        """Создаёт отдельный экземпляр mss для каждого потока (требование Windows GDI)."""
+        sct = getattr(self._local, "sct", None)
+        if sct is None:
+            sct = mss()
+            self._local.sct = sct
+        return sct
+
     def grab_bgr(self) -> np.ndarray:
         """Возвращает кроп центра экрана в BGR (H, W, 3)."""
         if self.camera is not None:
-            frame = self.camera.grab(region=self.region)
-            if frame is not None:
-                return frame
+            try:
+                frame = self.camera.grab(region=self.region)
+                if frame is not None:
+                    return frame
+            except Exception:
+                # Например, при Alt+Tab или UAC — мягкий откат на MSS
+                pass
 
-        # Fallback на MSS (BGRA -> BGR)
-        return np.array(self.sct.grab(self.bounding_box))[:, :, :3]
+        return np.array(self._get_sct().grab(self.bounding_box))[:, :, :3]
 
     def grab_pil_rgb(self) -> Image.Image:
         """Возвращает кроп центра экрана в PIL RGB для сохранения."""

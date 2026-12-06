@@ -1,16 +1,10 @@
 capture:
-  # 0.4444 от высоты экрана = 640px на 1440p, 480px на 1080p, 960px на 4K
   fov_crop_ratio: 0.4444
-  # Если нужно жёстко зафиксировать размер кропа (например 640), замените null на число
   fixed_crop_size: null
   use_dxcam: true
   raw_captures_dir: "dataset/raw_captures"
 
 model:
-  # "auto" сам выберет:
-  #   NVIDIA -> best.engine (если есть) или best.pt (CUDA FP16)
-  #   AMD/Intel -> best.onnx (DirectML GPU)
-  # Либо можно указать конкретный файл вручную: "models/best.onnx"
   weights_path: "auto"
   img_size: 640
   conf_threshold: 0.45
@@ -18,20 +12,40 @@ model:
 
 autoshot:
   shoot_cooldown: 0.12
-  key_press_delay: 0.5
-  # Отступ от краёв рамки (чтобы не стрелять в пустой воздух возле плеча/между ног)
+  key_press_delay: 0.45
   hitbox_shrink_x: 0.10
   hitbox_shrink_y: 0.04
-  # Минимальная ширина врага (в пикселях кропа), начиная с которой работает сужение рамки
-  # Далёких мелких врагов проверяем по полному прямоугольнику
   min_width_for_shrink: 18
   default_enemy_class: 0  # 0 = CT, 1 = T
   sounds_dir: "assets/sounds"
+
+recorder:
+  output_dir: "dataset/raw_session"
+  mode: "ct"              # ct | t | mixed
+  interval_sec: 0.5
+
+hotkeys:
+  screenshot: "f1"
+  toggle_autoshot: "f2"
+  switch_enemy: "f3"
+  hold_trigger: "f4"
+  toggle_debug: "f5"
+  toggle_hud: "f6"
+  toggle_panel: "f7"
+  toggle_record: "f8"
+  switch_record_mode: "f9"
+
+ui:
+  hud_visible: true
+  hud_x: 20
+  hud_y: 20
+  hud_opacity: 0.85
+  x_anylabeling_path: ""
 
 train:
   data_yaml: "dataset/data.yaml"
   base_model: "yolo26s.pt"
   epochs: 120
-  batch: 16       # Если не хватит видеопамяти, поставьте 8 или -1 (auto)
+  batch: 16
   project: "runs/cs_detect"
   name: "yolo26s_640"

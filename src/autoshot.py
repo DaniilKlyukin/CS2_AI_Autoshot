@@ -1,6 +1,7 @@
 import datetime
-import os
+import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -10,8 +11,31 @@ import mouse
 import pygame as pg
 
 from src.capture import ScreenCapture
-from src.config import AutoshotConfig
+from src.config import AppConfig
 from src.detector import Detection, PlayerDetector
+
+
+RECORD_MODES = {
+    "ct": "ct_only",
+    "t": "t_only",
+    "mixed": "mixed",
+}
+
+
+@dataclass
+class EngineStatus:
+    auto_check: bool
+    enemy_class: int
+    show_predictions: bool
+    recording: bool
+    record_mode: str
+    recorded_count: int
+    hud_visible: bool
+    panel_visible: bool
+    model_loaded: bool
+    model_info: str
+    latency_ms: float
+    crop_size: int
 
 
 class SoundBank:
@@ -32,127 +56,285 @@ class SoundBank:
             if path.exists():
                 self.sounds[key] = pg.mixer.Sound(str(path))
             else:
-                print(f"[Sounds] Предупреждение: не найден файл {path}")
                 self.sounds[key] = None
 
     def play(self, key: str):
         snd = self.sounds.get(key)
         if snd is not None:
-            snd.play()
+            try:
+                snd.play()
+            except Exception:
+                pass
 
 
 class AutoshotController:
-    def __init__(
-        self,
-        capture: ScreenCapture,
-        detector: PlayerDetector,
-        cfg: AutoshotConfig,
-        raw_captures_dir: str,
-    ):
-        self.capture = capture
-        self.detector = detector
+    def __init__(self, cfg: AppConfig):
         self.cfg = cfg
-        self.raw_captures_dir = Path(raw_captures_dir)
+        self._lock = threading.Lock()
+
+        self.capture = ScreenCapture(
+            fov_crop_ratio=cfg.capture.fov_crop_ratio,
+            fixed_crop_size=cfg.capture.fixed_crop_size,
+            use_dxcam=cfg.capture.use_dxcam,
+        )
+
+        self.raw_captures_dir = Path(cfg.capture.raw_captures_dir)
         self.raw_captures_dir.mkdir(parents=True, exist_ok=True)
 
-        self.sounds = SoundBank(cfg.sounds_dir)
+        self.record_base_dir = Path(cfg.recorder.output_dir)
+        for sub in RECORD_MODES.values():
+            (self.record_base_dir / sub).mkdir(parents=True, exist_ok=True)
+
+        self.sounds = SoundBank(cfg.autoshot.sounds_dir)
+
+        self.detector: Optional[PlayerDetector] = None
+        self.model_info = "Не загружена"
+        self.reload_detector()
+
+        # Состояние
         self.auto_check = False
         self.show_predictions = False
-        self.enemy_class = cfg.default_enemy_class  # 0 - CT, 1 - T
+        self.enemy_class = cfg.autoshot.default_enemy_class
+        self.recording = False
+        self.record_mode = cfg.recorder.mode if cfg.recorder.mode in RECORD_MODES else "ct"
+        self.recorded_count = 0
+        self.hud_visible = cfg.ui.hud_visible
+        self.panel_visible = True
+        self.latency_ms = 0.0
 
-    def is_crosshair_on_enemy(self, detections: List[Detection]) -> bool:
+        # Флаг для отключения хоткеев на момент переназначения клавиш в UI
+        self.is_binding_hotkey = False
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+
+    def reload_detector(self) -> bool:
+        try:
+            det = PlayerDetector(
+                weights_path=self.cfg.model.weights_path,
+                img_size=self.cfg.model.img_size,
+                conf_threshold=self.cfg.model.conf_threshold,
+                iou_threshold=self.cfg.model.iou_threshold,
+            )
+            with self._lock:
+                self.detector = det
+                if det.ort_session is not None:
+                    prov = det.ort_session.get_providers()[0].replace("ExecutionProvider", "")
+                    self.model_info = f"{det.weights_path.name} ({prov})"
+                else:
+                    dev = "CUDA FP16" if det.has_cuda else "CPU"
+                    self.model_info = f"{det.weights_path.name} ({dev})"
+            return True
+        except FileNotFoundError:
+            with self._lock:
+                self.detector = None
+                self.model_info = "Нет весов (только сбор/разметка)"
+            return False
+        except Exception as exc:
+            with self._lock:
+                self.detector = None
+                self.model_info = f"Ошибка: {exc}"
+            return False
+
+    def get_status(self) -> EngineStatus:
+        with self._lock:
+            return EngineStatus(
+                auto_check=self.auto_check,
+                enemy_class=self.enemy_class,
+                show_predictions=self.show_predictions,
+                recording=self.recording,
+                record_mode=self.record_mode,
+                recorded_count=self.recorded_count,
+                hud_visible=self.hud_visible,
+                panel_visible=self.panel_visible,
+                model_loaded=self.detector is not None,
+                model_info=self.model_info,
+                latency_ms=self.latency_ms,
+                crop_size=self.capture.crop_size,
+            )
+
+    def toggle_autoshot(self):
+        with self._lock:
+            self.auto_check = not self.auto_check
+            state = self.auto_check
+        self.sounds.play("on" if state else "off")
+
+    def switch_enemy(self):
+        with self._lock:
+            self.enemy_class = 1 if self.enemy_class == 0 else 0
+            ec = self.enemy_class
+        self.sounds.play("t" if ec == 1 else "ct")
+
+    def toggle_debug(self):
+        with self._lock:
+            self.show_predictions = not self.show_predictions
+            state = self.show_predictions
+        self.sounds.play("on" if state else "off")
+
+    def toggle_hud(self):
+        with self._lock:
+            self.hud_visible = not self.hud_visible
+
+    def toggle_panel(self):
+        with self._lock:
+            self.panel_visible = not self.panel_visible
+
+    def toggle_recording(self):
+        with self._lock:
+            self.recording = not self.recording
+            state = self.recording
+        self.sounds.play("on" if state else "off")
+
+    def switch_record_mode(self):
+        modes = list(RECORD_MODES.keys())
+        with self._lock:
+            idx = modes.index(self.record_mode) if self.record_mode in modes else 0
+            self.record_mode = modes[(idx + 1) % len(modes)]
+
+    def take_manual_screenshot(self):
+        self.sounds.play("shot")
+        img = self.capture.grab_pil_rgb()
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        out_path = self.raw_captures_dir / f"crop_{ts}.png"
+        img.save(out_path)
+
+    def _safe_pressed(self, hotkey: str) -> bool:
+        if not hotkey or self.is_binding_hotkey:
+            return False
+        try:
+            return keyboard.is_pressed(hotkey)
+        except Exception:
+            return False
+
+    def is_crosshair_on_enemy(self, detections: List[Detection], enemy_class: int) -> bool:
         cx = self.capture.crop_size / 2.0
         cy = self.capture.crop_size / 2.0
 
         for cls_id, _conf, x1, y1, x2, y2 in detections:
-            if cls_id != self.enemy_class:
+            if cls_id != enemy_class:
                 continue
 
             w = x2 - x1
             h = y2 - y1
-
-            if w >= self.cfg.min_width_for_shrink:
-                pad_x = w * self.cfg.hitbox_shrink_x
-                pad_y = h * self.cfg.hitbox_shrink_y
+            if w >= self.cfg.autoshot.min_width_for_shrink:
+                pad_x = w * self.cfg.autoshot.hitbox_shrink_x
+                pad_y = h * self.cfg.autoshot.hitbox_shrink_y
             else:
                 pad_x = 0.0
                 pad_y = 0.0
 
             if (x1 + pad_x) <= cx <= (x2 - pad_x) and (y1 + pad_y) <= cy <= (y2 - pad_y):
                 return True
-
         return False
 
-    def _process_frame(self, can_shoot: bool) -> bool:
-        t0 = time.perf_counter()
-        frame_bgr = self.capture.grab_bgr()
-        detections = self.detector.predict(frame_bgr)
-        latency_ms = (time.perf_counter() - t0) * 1000.0
+    def start(self):
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
 
-        need_shoot = self.is_crosshair_on_enemy(detections)
+    def stop(self):
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
 
-        if self.show_predictions:
-            vis = self.detector.draw_debug(frame_bgr, detections, self.enemy_class, latency_ms)
-            cv2.imshow("CS2 YOLO Debug", vis)
-            cv2.waitKey(1)
-
-        if need_shoot and can_shoot:
-            mouse.click("left")
-            return True
-
-        return False
-
-    def run(self):
-        print("[Autoshot] Запущен! Горячие клавиши: F1-скрин, F2-авто, F3-сторона, F4-удерживать, F5-дебаг")
+    def _loop(self):
         self.sounds.play("start")
-
         key_time_last = time.perf_counter()
         shoot_time_last = 0.0
+        record_time_last = 0.0
+        debug_window_open = False
 
         try:
-            while True:
+            while self._running:
                 now = time.perf_counter()
-                can_press_key = (now - key_time_last) >= self.cfg.key_press_delay
-                can_shoot = (now - shoot_time_last) >= self.cfg.shoot_cooldown
+                hk = self.cfg.hotkeys
 
-                if keyboard.is_pressed("F1") and can_press_key:
-                    key_time_last = now
-                    self.sounds.play("shot")
+                can_press_key = (now - key_time_last) >= self.cfg.autoshot.key_press_delay
+                can_shoot = (now - shoot_time_last) >= self.cfg.autoshot.shoot_cooldown
+
+                if can_press_key:
+                    if self._safe_pressed(hk.screenshot):
+                        key_time_last = now
+                        self.take_manual_screenshot()
+                    elif self._safe_pressed(hk.toggle_autoshot):
+                        key_time_last = now
+                        self.toggle_autoshot()
+                    elif self._safe_pressed(hk.switch_enemy):
+                        key_time_last = now
+                        self.switch_enemy()
+                    elif self._safe_pressed(hk.toggle_debug):
+                        key_time_last = now
+                        self.toggle_debug()
+                    elif self._safe_pressed(hk.toggle_hud):
+                        key_time_last = now
+                        self.toggle_hud()
+                    elif self._safe_pressed(hk.toggle_panel):
+                        key_time_last = now
+                        self.toggle_panel()
+                    elif self._safe_pressed(hk.toggle_record):
+                        key_time_last = now
+                        self.toggle_recording()
+                    elif self._safe_pressed(hk.switch_record_mode):
+                        key_time_last = now
+                        self.switch_record_mode()
+
+                with self._lock:
+                    auto = self.auto_check
+                    show_dbg = self.show_predictions
+                    enemy_cls = self.enemy_class
+                    det = self.detector
+                    is_rec = self.recording
+                    rec_mode = self.record_mode
+
+                # Автосбор кадров для датасета
+                if is_rec and (now - record_time_last) >= self.cfg.recorder.interval_sec:
+                    record_time_last = now
                     img = self.capture.grab_pil_rgb()
                     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-                    out_path = self.raw_captures_dir / f"crop_{ts}.png"
-                    img.save(out_path)
-                    print(f"[Capture] Сохранён скриншот: {out_path}")
+                    folder = self.record_base_dir / RECORD_MODES[rec_mode]
+                    img.save(folder / f"{rec_mode}_{ts}.png")
+                    with self._lock:
+                        self.recorded_count += 1
 
-                elif keyboard.is_pressed("F2") and can_press_key:
-                    key_time_last = now
-                    self.auto_check = not self.auto_check
-                    print(f"[Autoshot] Auto shot {'ON' if self.auto_check else 'OFF'}")
-                    self.sounds.play("on" if self.auto_check else "off")
+                # Детекция и выстрел
+                need_infer = auto or self._safe_pressed(hk.hold_trigger)
+                if need_infer and det is not None:
+                    det.conf_threshold = self.cfg.model.conf_threshold
+                    t0 = time.perf_counter()
+                    frame_bgr = self.capture.grab_bgr()
+                    detections = det.predict(frame_bgr)
+                    lat = (time.perf_counter() - t0) * 1000.0
 
-                elif keyboard.is_pressed("F3") and can_press_key:
-                    key_time_last = now
-                    if self.enemy_class == 0:
-                        self.enemy_class = 1
-                        print("[Autoshot] Цель: T")
-                        self.sounds.play("t")
-                    else:
-                        self.enemy_class = 0
-                        print("[Autoshot] Цель: CT")
-                        self.sounds.play("ct")
+                    with self._lock:
+                        self.latency_ms = lat
 
-                elif keyboard.is_pressed("F5") and can_press_key:
-                    key_time_last = now
-                    self.show_predictions = not self.show_predictions
-                    print(f"[Autoshot] Debug window {'ON' if self.show_predictions else 'OFF'}")
-                    self.sounds.play("on" if self.show_predictions else "off")
-                    if not self.show_predictions:
+                    if show_dbg:
+                        vis = det.draw_debug(frame_bgr, detections, enemy_cls, lat)
+                        cv2.imshow("CS2 YOLO Debug", vis)
+                        cv2.waitKey(1)
+                        debug_window_open = True
+                    elif debug_window_open:
                         cv2.destroyAllWindows()
+                        debug_window_open = False
 
-                if self.auto_check or keyboard.is_pressed("F4"):
-                    if self._process_frame(can_shoot):
+                    if self.is_crosshair_on_enemy(detections, enemy_cls) and can_shoot:
+                        mouse.click("left")
                         shoot_time_last = time.perf_counter()
                 else:
+                    if not show_dbg and debug_window_open:
+                        cv2.destroyAllWindows()
+                        debug_window_open = False
+                    elif show_dbg and det is None:
+                        # Показываем хотя бы чистый кроп с прицелом, если модели ещё нет
+                        frame_bgr = self.capture.grab_bgr()
+                        h, w = frame_bgr.shape[:2]
+                        cv2.drawMarker(frame_bgr, (w // 2, h // 2), (0, 255, 0), cv2.MARKER_CROSS, 14, 1)
+                        cv2.putText(frame_bgr, "NO MODEL", (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 165, 255), 2)
+                        cv2.imshow("CS2 YOLO Debug", frame_bgr)
+                        cv2.waitKey(1)
+                        debug_window_open = True
                     time.sleep(0.005)
         finally:
-            cv2.destroyAllWindows()
+            if debug_window_open:
+                cv2.destroyAllWindows()

@@ -1,0 +1,518 @@
+import os
+import subprocess
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+import keyboard
+
+from src.autoshot import AutoshotController, EngineStatus, RECORD_MODES
+from src.config import AppConfig, HotkeysConfig, load_config, save_config
+from src.dataset_ops import run_autolabel, run_prepare_dataset
+
+
+HOTKEY_LABELS = [
+    ("toggle_autoshot", "Вкл/Выкл автовыстрел"),
+    ("switch_enemy", "Сменить цель (CT / T)"),
+    ("hold_trigger", "Выстрел по удержанию"),
+    ("toggle_debug", "Дебаг-окно (рамки)"),
+    ("toggle_hud", "Скрыть/Показать HUD"),
+    ("toggle_panel", "Скрыть/Показать меню"),
+    ("screenshot", "Разовый скриншот (raw)"),
+    ("toggle_record", "Старт/Пауза записи"),
+    ("switch_record_mode", "Папка записи (CT/T/Mix)"),
+]
+
+
+class HudOverlay:
+    """Прозрачный перетаскиваемый HUD-оверлей поверх всех окон."""
+
+    def __init__(self, root: tk.Tk, cfg: AppConfig):
+        self.cfg = cfg
+        self.win = tk.Toplevel(root)
+        self.win.title("CS2 HUD")
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", cfg.ui.hud_opacity)
+        try:
+            self.win.attributes("-toolwindow", True)
+        except tk.TclError:
+            pass
+
+        self.win.configure(bg="#111318")
+        self.win.geometry(f"+{cfg.ui.hud_x}+{cfg.ui.hud_y}")
+
+        self._drag_x = 0
+        self._drag_y = 0
+
+        container = tk.Frame(self.win, bg="#111318", highlightbackground="#2b303b", highlightthickness=1, padx=10, pady=8)
+        container.pack(fill="both", expand=True)
+
+        header = tk.Label(container, text="CS2 AI AUTOSHOT", fg="#8b949e", bg="#111318", font=("Segoe UI", 8, "bold"))
+        header.pack(anchor="w")
+
+        self.lbl_auto = tk.Label(container, text="AUTOSHOT: OFF", fg="#8b949e", bg="#111318", font=("Consolas", 10, "bold"))
+        self.lbl_auto.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_target = tk.Label(container, text="ЦЕЛЬ: CT", fg="#40c4ff", bg="#111318", font=("Consolas", 10, "bold"))
+        self.lbl_target.pack(anchor="w")
+
+        self.lbl_rec = tk.Label(container, text="ЗАПИСЬ: PAUSE (ct_only) [0]", fg="#8b949e", bg="#111318", font=("Consolas", 9))
+        self.lbl_rec.pack(anchor="w")
+
+        self.lbl_dbg = tk.Label(container, text="DEBUG: OFF", fg="#8b949e", bg="#111318", font=("Consolas", 9))
+        self.lbl_dbg.pack(anchor="w")
+
+        self.lbl_model = tk.Label(container, text="МОДЕЛЬ: -", fg="#b0bec5", bg="#111318", font=("Consolas", 8))
+        self.lbl_model.pack(anchor="w", pady=(2, 4))
+
+        sep = tk.Frame(container, bg="#2b303b", height=1)
+        sep.pack(fill="x", pady=3)
+
+        self.lbl_keys = tk.Label(container, text="", fg="#9ea7b3", bg="#111318", justify="left", font=("Consolas", 8))
+        self.lbl_keys.pack(anchor="w")
+
+        # Перетаскивание оверлея за любое место
+        for widget in (self.win, container, header, self.lbl_auto, self.lbl_target,
+                       self.lbl_rec, self.lbl_dbg, self.lbl_model, self.lbl_keys):
+            widget.bind("<ButtonPress-1>", self._start_drag)
+            widget.bind("<B1-Motion>", self._on_drag)
+
+        if not cfg.ui.hud_visible:
+            self.win.withdraw()
+
+    def _start_drag(self, event):
+        self._drag_x = event.x
+        self._drag_y = event.y
+
+    def _on_drag(self, event):
+        x = self.win.winfo_x() + (event.x - self._drag_x)
+        y = self.win.winfo_y() + (event.y - self._drag_y)
+        self.win.geometry(f"+{x}+{y}")
+        self.cfg.ui.hud_x = x
+        self.cfg.ui.hud_y = y
+
+    def set_opacity(self, val: float):
+        self.win.attributes("-alpha", val)
+
+    def sync(self, status: EngineStatus, hotkeys: HotkeysConfig):
+        # Показ / скрытие
+        is_mapped = bool(self.win.winfo_viewable())
+        if status.hud_visible and not is_mapped:
+            self.win.deiconify()
+        elif not status.hud_visible and is_mapped:
+            self.win.withdraw()
+
+        if not status.hud_visible:
+            return
+
+        if status.auto_check:
+            self.lbl_auto.config(text="AUTOSHOT: ON", fg="#00e676")
+        else:
+            self.lbl_auto.config(text="AUTOSHOT: OFF", fg="#78828c")
+
+        if status.enemy_class == 0:
+            self.lbl_target.config(text="ЦЕЛЬ: CT (Спецназ)", fg="#40c4ff")
+        else:
+            self.lbl_target.config(text="ЦЕЛЬ: T (Террористы)", fg="#ff5252")
+
+        folder_name = RECORD_MODES.get(status.record_mode, status.record_mode)
+        if status.recording:
+            self.lbl_rec.config(text=f"ЗАПИСЬ: REC ({folder_name}) [{status.recorded_count}]", fg="#ffd740")
+        else:
+            self.lbl_rec.config(text=f"ЗАПИСЬ: PAUSE ({folder_name}) [{status.recorded_count}]", fg="#78828c")
+
+        self.lbl_dbg.config(
+            text=f"DEBUG: {'ON' if status.show_predictions else 'OFF'}",
+            fg="#00e676" if status.show_predictions else "#78828c",
+        )
+
+        if status.model_loaded:
+            self.lbl_model.config(text=f"{status.model_info} | {status.latency_ms:.1f} ms", fg="#b0bec5")
+        else:
+            self.lbl_model.config(text=status.model_info, fg="#ffab40")
+
+        keys_text = (
+            f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{hotkeys.switch_enemy.upper()}] Цель\n"
+            f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.toggle_debug.upper()}] Дебаг\n"
+            f"[{hotkeys.toggle_record.upper()}] Запись [{hotkeys.switch_record_mode.upper()}] Папка\n"
+            f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню"
+        )
+        self.lbl_keys.config(text=keys_text)
+
+
+class AutoshotAppUI:
+    def __init__(self, config_path: str = "config.yaml"):
+        self.config_path = config_path
+        self.cfg = load_config(config_path)
+        self.controller = AutoshotController(self.cfg)
+
+        self.root = tk.Tk()
+        self.root.title("CS2 AI Autoshot — Панель управления")
+        self.root.geometry("620x560")
+        self.root.resizable(False, False)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        self._setup_style()
+        self.hud = HudOverlay(self.root, self.cfg)
+
+        self.hotkey_buttons = {}
+        self._last_panel_visible = True
+        self._build_ui()
+
+    def _setup_style(self):
+        style = ttk.Style(self.root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+
+    def _build_ui(self):
+        nb = ttk.Notebook(self.root)
+        nb.pack(fill="both", expand=True, padx=8, pady=8)
+
+        tab_main = ttk.Frame(nb, padding=10)
+        tab_data = ttk.Frame(nb, padding=10)
+        tab_keys = ttk.Frame(nb, padding=10)
+
+        nb.add(tab_main, text="Управление")
+        nb.add(tab_data, text="Сбор и разметка")
+        nb.add(tab_keys, text="Клавиши и HUD")
+
+        self._build_tab_main(tab_main)
+        self._build_tab_data(tab_data)
+        self._build_tab_keys(tab_keys)
+
+    # ---------------- Вкладка 1: Управление ----------------
+    def _build_tab_main(self, parent):
+        info_frame = ttk.LabelFrame(parent, text="Состояние системы", padding=10)
+        info_frame.pack(fill="x", pady=(0, 10))
+
+        self.lbl_ui_status = ttk.Label(info_frame, text="Инициализация...", font=("Segoe UI", 10, "bold"))
+        self.lbl_ui_status.pack(anchor="w")
+
+        self.lbl_ui_model = ttk.Label(info_frame, text="Модель: -")
+        self.lbl_ui_model.pack(anchor="w", pady=(4, 0))
+
+        btn_row = ttk.Frame(parent)
+        btn_row.pack(fill="x", pady=(0, 10))
+
+        self.btn_auto = ttk.Button(btn_row, text="AutoShot: OFF", command=self.controller.toggle_autoshot)
+        self.btn_auto.pack(side="left", expand=True, fill="x", padx=2)
+
+        self.btn_target = ttk.Button(btn_row, text="Цель: CT", command=self.controller.switch_enemy)
+        self.btn_target.pack(side="left", expand=True, fill="x", padx=2)
+
+        self.btn_debug = ttk.Button(btn_row, text="Debug: OFF", command=self.controller.toggle_debug)
+        self.btn_debug.pack(side="left", expand=True, fill="x", padx=2)
+
+        self.btn_hud = ttk.Button(btn_row, text="HUD: ON", command=self.controller.toggle_hud)
+        self.btn_hud.pack(side="left", expand=True, fill="x", padx=2)
+
+        tune_frame = ttk.LabelFrame(parent, text="Тонкая настройка (работает на лету)", padding=10)
+        tune_frame.pack(fill="x", pady=(0, 10))
+
+        self.var_conf = tk.DoubleVar(value=self.cfg.model.conf_threshold)
+        self.var_cool = tk.DoubleVar(value=self.cfg.autoshot.shoot_cooldown)
+        self.var_shrink_x = tk.DoubleVar(value=self.cfg.autoshot.hitbox_shrink_x)
+
+        self._add_slider(tune_frame, "Порог уверенности (conf):", self.var_conf, 0.20, 0.85, 0.01, self._apply_tuning)
+        self._add_slider(tune_frame, "Пауза между выстрелами (сек):", self.var_cool, 0.04, 0.50, 0.01, self._apply_tuning)
+        self._add_slider(tune_frame, "Сужение бокса по бокам:", self.var_shrink_x, 0.0, 0.30, 0.01, self._apply_tuning)
+
+        actions_frame = ttk.Frame(parent)
+        actions_frame.pack(fill="x", pady=6)
+        ttk.Button(actions_frame, text="Перезагрузить модель", command=self._reload_model).pack(side="left", padx=(0, 6))
+        ttk.Button(actions_frame, text="Сохранить параметры в config.yaml", command=self._save_all_config).pack(side="left")
+
+    def _add_slider(self, parent, label_text, var, from_, to, res, callback):
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=4)
+        ttk.Label(row, text=label_text, width=30).pack(side="left")
+        val_lbl = ttk.Label(row, text=f"{var.get():.2f}", width=6)
+        val_lbl.pack(side="right")
+
+        def on_change(_v):
+            val_lbl.config(text=f"{var.get():.2f}")
+            callback()
+
+        tk.Scale(
+            row, variable=var, from_=from_, to=to, resolution=res,
+            orient="horizontal", showvalue=False, command=on_change,
+        ).pack(side="left", fill="x", expand=True, padx=6)
+
+    def _apply_tuning(self):
+        self.cfg.model.conf_threshold = round(float(self.var_conf.get()), 2)
+        self.cfg.autoshot.shoot_cooldown = round(float(self.var_cool.get()), 2)
+        self.cfg.autoshot.hitbox_shrink_x = round(float(self.var_shrink_x.get()), 2)
+
+    def _reload_model(self):
+        ok = self.controller.reload_detector()
+        if ok:
+            messagebox.showinfo("Модель", f"Загружена: {self.controller.model_info}")
+        else:
+            messagebox.showwarning("Модель", f"Не удалось загрузить модель: {self.controller.model_info}")
+
+    # ---------------- Вкладка 2: Сбор и разметка ----------------
+    def _build_tab_data(self, parent):
+        # 1. Запись кадров
+        rec_frame = ttk.LabelFrame(parent, text="1. Сбор кадров во время игры с ботами", padding=10)
+        rec_frame.pack(fill="x", pady=(0, 8))
+
+        r_row1 = ttk.Frame(rec_frame)
+        r_row1.pack(fill="x")
+        self.btn_rec = ttk.Button(r_row1, text="Начать запись", command=self.controller.toggle_recording)
+        self.btn_rec.pack(side="left", padx=(0, 6))
+        self.btn_rec_mode = ttk.Button(r_row1, text="Режим: ct_only", command=self.controller.switch_record_mode)
+        self.btn_rec_mode.pack(side="left", padx=(0, 6))
+        ttk.Button(r_row1, text="Открыть папку raw_session", command=self._open_raw_session).pack(side="left")
+
+        self.lbl_rec_info = ttk.Label(rec_frame, text="Записано за сессию: 0 кадров")
+        self.lbl_rec_info.pack(anchor="w", pady=(6, 0))
+
+        # 2. Авторазметка
+        auto_frame = ttk.LabelFrame(parent, text="2. Авторазметка кадров (Pseudo-Labeling)", padding=10)
+        auto_frame.pack(fill="x", pady=(0, 8))
+
+        a_row1 = ttk.Frame(auto_frame)
+        a_row1.pack(fill="x", pady=2)
+        ttk.Label(a_row1, text="Папка:", width=8).pack(side="left")
+        self.var_al_dir = tk.StringVar(value="dataset/raw_session/ct_only")
+        ttk.Entry(a_row1, textvariable=self.var_al_dir).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(a_row1, text="...", width=4, command=self._browse_al_dir).pack(side="left")
+
+        a_row2 = ttk.Frame(auto_frame)
+        a_row2.pack(fill="x", pady=4)
+        ttk.Label(a_row2, text="Режим:", width=8).pack(side="left")
+        self.var_al_mode = tk.StringVar(value="coco_ct")
+        ttk.Combobox(
+            a_row2, textvariable=self.var_al_mode,
+            values=["coco_ct", "coco_t", "custom"], state="readonly", width=12,
+        ).pack(side="left", padx=(4, 12))
+
+        ttk.Label(a_row2, text="conf:").pack(side="left")
+        self.var_al_conf = tk.DoubleVar(value=0.28)
+        ttk.Entry(a_row2, textvariable=self.var_al_conf, width=6).pack(side="left", padx=4)
+
+        self.btn_run_al = ttk.Button(a_row2, text="Запустить авторазметку", command=self._start_autolabel)
+        self.btn_run_al.pack(side="right")
+
+        self.progress_al = ttk.Progressbar(auto_frame, mode="determinate")
+        self.progress_al.pack(fill="x", pady=(4, 2))
+        self.lbl_al_status = ttk.Label(auto_frame, text="Ожидание")
+        self.lbl_al_status.pack(anchor="w")
+
+        # 3. Редактирование и сборка
+        build_frame = ttk.LabelFrame(parent, text="3. Проверка в X-AnyLabeling и сборка датасета", padding=10)
+        build_frame.pack(fill="x")
+
+        x_row = ttk.Frame(build_frame)
+        x_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(x_row, text="X-AnyLabeling.exe:").pack(side="left")
+        self.var_xany = tk.StringVar(value=self.cfg.ui.x_anylabeling_path)
+        ttk.Entry(x_row, textvariable=self.var_xany).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(x_row, text="...", width=4, command=self._browse_xany).pack(side="left", padx=(0, 4))
+        ttk.Button(x_row, text="Запустить", command=self._launch_xany).pack(side="left")
+
+        ttk.Button(
+            build_frame,
+            text="Собрать финальный датасет (train / val + data.yaml)",
+            command=self._run_prepare_dataset,
+        ).pack(fill="x")
+
+    def _open_raw_session(self):
+        path = Path(self.cfg.recorder.output_dir).resolve()
+        path.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(path))
+
+    def _browse_al_dir(self):
+        chosen = filedialog.askdirectory(initialdir=str(Path("dataset").resolve()))
+        if chosen:
+            self.var_al_dir.set(chosen)
+
+    def _browse_xany(self):
+        chosen = filedialog.askopenfilename(filetypes=[("Executable", "*.exe"), ("All files", "*.*")])
+        if chosen:
+            self.var_xany.set(chosen)
+            self.cfg.ui.x_anylabeling_path = chosen
+
+    def _launch_xany(self):
+        exe = self.var_xany.get().strip()
+        if not exe or not Path(exe).exists():
+            messagebox.showwarning("X-AnyLabeling", "Укажите путь к X-AnyLabeling.exe!")
+            return
+        subprocess.Popen([exe])
+
+    def _start_autolabel(self):
+        img_dir = self.var_al_dir.get().strip()
+        mode = self.var_al_mode.get()
+        try:
+            conf = float(str(self.var_al_conf.get()).replace(",", "."))
+        except Exception:
+            messagebox.showwarning("Авторазметка", "Укажите корректное число в поле conf (например, 0.28).")
+            return
+        self.btn_run_al.config(state="disabled")
+        self.progress_al["value"] = 0
+        self.lbl_al_status.config(text="Запуск...")
+
+        def worker():
+            try:
+                def on_prog(cur, tot, msg):
+                    pct = (cur / max(1, tot)) * 100
+                    self.root.after(0, lambda: (
+                        self.progress_al.configure(value=pct),
+                        self.lbl_al_status.configure(text=msg),
+                    ))
+
+                total, non_empty = run_autolabel(
+                    images_dir=img_dir, mode=mode, conf=conf,
+                    imgsz=self.cfg.model.img_size, on_progress=on_prog,
+                )
+                self.root.after(0, lambda: (
+                    self.lbl_al_status.configure(text=f"Готово! Всего: {total}, с игроками: {non_empty}"),
+                    self.btn_run_al.configure(state="normal"),
+                ))
+            except Exception as exc:
+                self.root.after(0, lambda: (
+                    messagebox.showerror("Ошибка авторазметки", str(exc)),
+                    self.lbl_al_status.configure(text="Ошибка"),
+                    self.btn_run_al.configure(state="normal"),
+                ))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _run_prepare_dataset(self):
+        base = Path(self.cfg.recorder.output_dir)
+        sources = [str(base / sub) for sub in RECORD_MODES.values()]
+        try:
+            train_n, val_n, yaml_path = run_prepare_dataset(sources, out_dataset_dir="dataset")
+            messagebox.showinfo(
+                "Датасет собран",
+                f"Успешно!\ntrain: {train_n} картинок\nval: {val_n} картинок\nКонфиг: {yaml_path}",
+            )
+        except Exception as exc:
+            messagebox.showerror("Ошибка сборки", str(exc))
+
+    # ---------------- Вкладка 3: Горячие клавиши и HUD ----------------
+    def _build_tab_keys(self, parent):
+        hk_frame = ttk.LabelFrame(parent, text="Назначение горячих клавиш (ESC — отмена)", padding=10)
+        hk_frame.pack(fill="x", pady=(0, 8))
+
+        for field_name, title in HOTKEY_LABELS:
+            row = ttk.Frame(hk_frame)
+            row.pack(fill="x", pady=2)
+            ttk.Label(row, text=title, width=28).pack(side="left")
+
+            cur_key = getattr(self.cfg.hotkeys, field_name)
+            btn = ttk.Button(
+                row, text=cur_key.upper(), width=16,
+                command=lambda f=field_name: self._rebind_hotkey(f),
+            )
+            btn.pack(side="right")
+            self.hotkey_buttons[field_name] = btn
+
+        hud_frame = ttk.LabelFrame(parent, text="Настройки HUD-оверлея", padding=10)
+        hud_frame.pack(fill="x", pady=(0, 8))
+
+        self.var_opacity = tk.DoubleVar(value=self.cfg.ui.hud_opacity)
+        self._add_slider(hud_frame, "Прозрачность оверлея:", self.var_opacity, 0.35, 1.0, 0.05, self._on_opacity_change)
+
+        bottom = ttk.Frame(parent)
+        bottom.pack(fill="x")
+        ttk.Button(bottom, text="Сбросить клавиши", command=self._reset_hotkeys).pack(side="left", padx=(0, 6))
+        ttk.Button(bottom, text="Сохранить всё в config.yaml", command=self._save_all_config).pack(side="left")
+
+    def _rebind_hotkey(self, field_name: str):
+        btn = self.hotkey_buttons[field_name]
+        btn.config(text="Нажмите клавишу...")
+        self.controller.is_binding_hotkey = True
+
+        def wait_key():
+            try:
+                while True:
+                    ev = keyboard.read_event(suppress=False)
+                    if ev.event_type == keyboard.KEY_DOWN:
+                        key_name = (ev.name or "").lower()
+                        break
+
+                def finish():
+                    self.controller.is_binding_hotkey = False
+                    if key_name == "esc" or not key_name:
+                        old_val = getattr(self.cfg.hotkeys, field_name)
+                        btn.config(text=old_val.upper())
+                        return
+
+                    # Проверка дублей
+                    for other_field, _ in HOTKEY_LABELS:
+                        if other_field != field_name and getattr(self.cfg.hotkeys, other_field) == key_name:
+                            messagebox.showwarning("Конфликт клавиш", f"Клавиша '{key_name.upper()}' уже занята!")
+                            old_val = getattr(self.cfg.hotkeys, field_name)
+                            btn.config(text=old_val.upper())
+                            return
+
+                    setattr(self.cfg.hotkeys, field_name, key_name)
+                    btn.config(text=key_name.upper())
+
+                self.root.after(0, finish)
+            except Exception:
+                self.controller.is_binding_hotkey = False
+
+        threading.Thread(target=wait_key, daemon=True).start()
+
+    def _reset_hotkeys(self):
+        defaults = HotkeysConfig()
+        self.cfg.hotkeys = defaults
+        for field_name, _ in HOTKEY_LABELS:
+            val = getattr(defaults, field_name)
+            self.hotkey_buttons[field_name].config(text=val.upper())
+
+    def _on_opacity_change(self):
+        val = round(float(self.var_opacity.get()), 2)
+        self.cfg.ui.hud_opacity = val
+        self.hud.set_opacity(val)
+
+    def _save_all_config(self):
+        self.cfg.ui.x_anylabeling_path = self.var_xany.get().strip()
+        self.cfg.ui.hud_visible = self.controller.hud_visible
+        save_config(self.cfg, self.config_path)
+        messagebox.showinfo("Сохранено", f"Настройки сохранены в {self.config_path}")
+
+    # ---------------- Обновление UI ----------------
+    def _poll_status(self):
+        st = self.controller.get_status()
+
+        # Показ/скрытие главного окна по горячей клавише (F7)
+        if st.panel_visible != self._last_panel_visible:
+            self._last_panel_visible = st.panel_visible
+            if st.panel_visible:
+                self.root.deiconify()
+                self.root.lift()
+            else:
+                self.root.withdraw()
+
+        self.lbl_ui_status.config(
+            text=f"AutoShot: {'ВКЛ' if st.auto_check else 'ВЫКЛ'} | Кроп: {st.crop_size}x{st.crop_size}"
+        )
+        self.lbl_ui_model.config(text=f"Модель: {st.model_info} | Задержка: {st.latency_ms:.1f} мс")
+
+        self.btn_auto.config(text=f"AutoShot: {'ON' if st.auto_check else 'OFF'}")
+        self.btn_target.config(text=f"Цель: {'CT' if st.enemy_class == 0 else 'T'}")
+        self.btn_debug.config(text=f"Debug: {'ON' if st.show_predictions else 'OFF'}")
+        self.btn_hud.config(text=f"HUD: {'ON' if st.hud_visible else 'OFF'}")
+
+        folder_name = RECORD_MODES.get(st.record_mode, st.record_mode)
+        self.btn_rec.config(text="Пауза записи" if st.recording else "Начать запись")
+        self.btn_rec_mode.config(text=f"Режим: {folder_name}")
+        self.lbl_rec_info.config(text=f"Записано за сессию: {st.recorded_count} кадров")
+
+        self.hud.sync(st, self.cfg.hotkeys)
+        self.root.after(80, self._poll_status)
+
+    def _on_close(self):
+        self.controller.stop()
+        self.cfg.ui.hud_visible = self.controller.hud_visible
+        save_config(self.cfg, self.config_path)
+        self.root.destroy()
+
+    def run(self):
+        self.controller.start()
+        self.root.after(80, self._poll_status)
+        self.root.mainloop()
