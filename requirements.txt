@@ -1,0 +1,10 @@
+ultralytics>=8.4.0
+opencv-python>=4.9.0
+dxcam>=0.0.5
+mss>=9.0.1
+keyboard>=0.13.5
+mouse>=0.7.1
+pygame>=2.5.2
+Pillow>=10.0.0
+PyYAML>=6.0.1
+numpy>=1.26.0

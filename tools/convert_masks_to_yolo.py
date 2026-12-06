@@ -6,14 +6,13 @@ import cv2
 import numpy as np
 import yaml
 
-# Настройки путей
+# Укажите пути к вашим старым папкам (например, legacy/256x256/images и legacy/256x256/masks)
 SRC_IMAGES_DIR = Path("images")
 SRC_MASKS_DIR = Path("masks")
 OUT_DATASET_DIR = Path("dataset")
 VAL_SPLIT = 0.15
-MIN_BOX_AREA = 20  # Игнорировать мусорные пятна меньше 20 пикселей
+MIN_BOX_AREA = 16
 
-# Маппинг цветов в RGB (как в вашем старом коде)
 # 0: фон, 1: CT (синий), 2: T (красный)
 PALETTE_RGB = np.array([
     [0, 0, 0],
@@ -29,20 +28,17 @@ def mask_to_yolo_labels(mask_path: Path):
     mask_rgb = cv2.cvtColor(mask_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
     h, w = mask_rgb.shape[:2]
 
-    # Для каждого пикселя ищем ближайший цвет (0 - фон, 1 - CT, 2 - T)
     dists = np.linalg.norm(mask_rgb[:, :, None, :] - PALETTE_RGB[None, None, :, :], axis=-1)
     class_map = np.argmin(dists, axis=-1)
 
     yolo_lines = []
-    # 1 -> YOLO class 0 (CT), 2 -> YOLO class 1 (T)
     for mask_cls, yolo_cls in [(1, 0), (2, 1)]:
         binary = (class_map == mask_cls).astype(np.uint8)
-        # Слегка склеиваем разрывы силуэта (например, оторванную ступню/оружие)
         kernel = np.ones((5, 5), np.uint8)
         binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
 
         num_labels, _, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
-        for i in range(1, num_labels):  # 0 — это фон
+        for i in range(1, num_labels):
             x, y, bw, bh, area = stats[i]
             if area < MIN_BOX_AREA or bw < 3 or bh < 3:
                 continue
@@ -64,7 +60,7 @@ def main():
     print(f"Найдено совпавших пар: {len(common_stems)}")
 
     if not common_stems:
-        print("Не найдено совпадающих пар! Проверьте имена файлов.")
+        print("Не найдено совпадающих пар! Проверьте SRC_IMAGES_DIR и SRC_MASKS_DIR.")
         return
 
     random.seed(42)
@@ -91,6 +87,7 @@ def main():
         "path": str(OUT_DATASET_DIR.resolve()),
         "train": "images/train",
         "val": "images/val",
+        "nc": 2,
         "names": {
             0: "CT",
             1: "T",
@@ -99,7 +96,7 @@ def main():
     with open(OUT_DATASET_DIR / "data.yaml", "w", encoding="utf-8") as f:
         yaml.dump(data_yaml, f, sort_keys=False, allow_unicode=True)
 
-    print("Конвертация завершена! Датасет готов в папке 'dataset/'.")
+    print("Готово! Датасет и data.yaml созданы в папке 'dataset/'.")
 
 
 if __name__ == "__main__":

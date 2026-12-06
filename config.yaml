@@ -1,0 +1,34 @@
+capture:
+  # 0.4444 от высоты экрана = 640px на 1440p, 480px на 1080p, 960px на 4K
+  fov_crop_ratio: 0.4444
+  # Если нужно жёстко зафиксировать размер кропа (например 640), замените null на число
+  fixed_crop_size: null
+  use_dxcam: true
+  raw_captures_dir: "dataset/raw_captures"
+
+model:
+  # Путь к боевой модели (.pt, .engine или .onnx)
+  weights_path: "models/best.pt"
+  img_size: 640
+  conf_threshold: 0.45
+  iou_threshold: 0.45
+
+autoshot:
+  shoot_cooldown: 0.12
+  key_press_delay: 0.5
+  # Отступ от краёв рамки (чтобы не стрелять в пустой воздух возле плеча/между ног)
+  hitbox_shrink_x: 0.10
+  hitbox_shrink_y: 0.04
+  # Минимальная ширина врага (в пикселях кропа), начиная с которой работает сужение рамки
+  # Далёких мелких врагов проверяем по полному прямоугольнику
+  min_width_for_shrink: 18
+  default_enemy_class: 0  # 0 = CT, 1 = T
+  sounds_dir: "assets/sounds"
+
+train:
+  data_yaml: "dataset/data.yaml"
+  base_model: "yolo26s.pt"
+  epochs: 120
+  batch: 16       # Если не хватит видеопамяти, поставьте 8 или -1 (auto)
+  project: "runs/cs_detect"
+  name: "yolo26s_640"
