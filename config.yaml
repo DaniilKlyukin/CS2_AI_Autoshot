@@ -7,8 +7,11 @@ capture:
   raw_captures_dir: "dataset/raw_captures"
 
 model:
-  # Путь к боевой модели (.pt, .engine или .onnx)
-  weights_path: "models/best.pt"
+  # "auto" сам выберет:
+  #   NVIDIA -> best.engine (если есть) или best.pt (CUDA FP16)
+  #   AMD/Intel -> best.onnx (DirectML GPU)
+  # Либо можно указать конкретный файл вручную: "models/best.onnx"
+  weights_path: "auto"
   img_size: 640
   conf_threshold: 0.45
   iou_threshold: 0.45
