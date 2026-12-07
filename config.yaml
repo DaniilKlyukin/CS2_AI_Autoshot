@@ -2,47 +2,41 @@ capture:
   fov_crop_ratio: 0.4444
   fixed_crop_size: null
   use_dxcam: true
-  raw_captures_dir: "dataset/raw_captures"
-
+  raw_captures_dir: dataset/raw_captures
 model:
-  weights_path: "auto"
+  weights_path: auto
   img_size: 640
   conf_threshold: 0.45
   iou_threshold: 0.45
-
 autoshot:
   shoot_cooldown: 0.12
   key_press_delay: 0.45
-  hitbox_shrink_x: 0.10
+  hitbox_shrink_x: 0.1
   hitbox_shrink_y: 0.04
   min_width_for_shrink: 18
-  default_enemy_class: 0  # 0 = CT, 1 = T
-  sounds_dir: "assets/sounds"
-
+  default_enemy_class: 0
+  sounds_dir: assets/sounds
 recorder:
-  output_dir: "dataset/raw_session"
-  mode: "ct"              # ct | t | mixed
+  output_dir: dataset/raw_session
+  mode: ct
   interval_sec: 0.5
-
 hotkeys:
-  screenshot: "f1"
-  toggle_autoshot: "f2"
-  switch_enemy: "f3"
-  hold_trigger: "f4"
-  toggle_debug: "f5"
-  toggle_hud: "f6"
-  toggle_panel: "f7"
-  toggle_record: "f8"
-  switch_record_mode: "f9"
-  toggle_radar: "f10"
-
+  screenshot: f1
+  toggle_autoshot: f2
+  switch_enemy: f3
+  hold_trigger: f4
+  toggle_debug: f5
+  toggle_hud: f6
+  toggle_panel: f7
+  toggle_record: f8
+  switch_record_mode: f9
+  toggle_radar: f10
 ui:
   hud_visible: true
-  hud_x: 20
-  hud_y: 20
+  hud_x: 36
+  hud_y: 23
   hud_opacity: 0.85
-  x_anylabeling_path: ""
-
+  x_anylabeling_path: ''
 sound_radar:
   enabled: true
   size: 200
@@ -51,13 +45,12 @@ sound_radar:
   noise_floor: 0.008
   decay: 0.84
   opacity: 0.85
-  x: 20
-  y: 260
-
+  x: 42
+  y: 290
 train:
-  data_yaml: "dataset/data.yaml"
-  base_model: "yolo26s.pt"
+  data_yaml: dataset/data.yaml
+  base_model: yolo26s.pt
   epochs: 120
   batch: 16
-  project: "runs/cs_detect"
-  name: "yolo26s_640"
+  project: runs/cs_detect
+  name: yolo26s_640
