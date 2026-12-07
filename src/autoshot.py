@@ -27,6 +27,8 @@ class EngineStatus:
     auto_check: bool
     enemy_class: int
     show_predictions: bool
+    show_boxes: bool
+    detections: List[Detection]
     recording: bool
     record_mode: str
     recorded_count: int
@@ -95,6 +97,7 @@ class AutoshotController:
         # Состояние
         self.auto_check = False
         self.show_predictions = False
+        self.show_boxes = False
         self.enemy_class = cfg.autoshot.default_enemy_class
         self.recording = False
         self.record_mode = cfg.recorder.mode if cfg.recorder.mode in RECORD_MODES else "ct"
@@ -103,6 +106,7 @@ class AutoshotController:
         self.panel_visible = True
         self.latency_ms = 0.0
         self.radar_visible = cfg.sound_radar.enabled
+        self.last_detections: List[Detection] = []
 
         # Флаг для отключения хоткеев на момент переназначения клавиш в UI
         self.is_binding_hotkey = False
@@ -143,6 +147,8 @@ class AutoshotController:
                 auto_check=self.auto_check,
                 enemy_class=self.enemy_class,
                 show_predictions=self.show_predictions,
+                show_boxes=self.show_boxes,
+                detections=list(self.last_detections),
                 recording=self.recording,
                 record_mode=self.record_mode,
                 recorded_count=self.recorded_count,
@@ -171,6 +177,14 @@ class AutoshotController:
         with self._lock:
             self.show_predictions = not self.show_predictions
             state = self.show_predictions
+        self.sounds.play("on" if state else "off")
+
+    def toggle_boxes(self):
+        with self._lock:
+            self.show_boxes = not self.show_boxes
+            if not self.show_boxes:
+                self.last_detections = []
+            state = self.show_boxes
         self.sounds.play("on" if state else "off")
 
     def toggle_hud(self):
@@ -272,7 +286,7 @@ class AutoshotController:
                         self.switch_enemy()
                     elif self._safe_pressed(hk.toggle_debug):
                         key_time_last = now
-                        self.toggle_debug()
+                        self.toggle_boxes()
                     elif self._safe_pressed(hk.toggle_hud):
                         key_time_last = now
                         self.toggle_hud()
@@ -292,6 +306,7 @@ class AutoshotController:
                 with self._lock:
                     auto = self.auto_check
                     show_dbg = self.show_predictions
+                    show_bx = self.show_boxes
                     enemy_cls = self.enemy_class
                     det = self.detector
                     is_rec = self.recording
@@ -308,7 +323,9 @@ class AutoshotController:
                         self.recorded_count += 1
 
                 # Детекция и выстрел
-                need_infer = auto or self._safe_pressed(hk.hold_trigger)
+                trigger_active = auto or self._safe_pressed(hk.hold_trigger)
+                need_infer = trigger_active or show_bx or show_dbg
+
                 if need_infer and det is not None:
                     det.conf_threshold = self.cfg.model.conf_threshold
                     t0 = time.perf_counter()
@@ -318,6 +335,7 @@ class AutoshotController:
 
                     with self._lock:
                         self.latency_ms = lat
+                        self.last_detections = detections if show_bx else []
 
                     if show_dbg:
                         vis = det.draw_debug(frame_bgr, detections, enemy_cls, lat)
@@ -328,10 +346,14 @@ class AutoshotController:
                         cv2.destroyAllWindows()
                         debug_window_open = False
 
-                    if self.is_crosshair_on_enemy(detections, enemy_cls) and can_shoot:
+                    # Стреляем ТОЛЬКО если активен AutoShot или зажат F4
+                    if trigger_active and self.is_crosshair_on_enemy(detections, enemy_cls) and can_shoot:
                         mouse.click("left")
                         shoot_time_last = time.perf_counter()
                 else:
+                    with self._lock:
+                        if self.last_detections:
+                            self.last_detections = []
                     if not show_dbg and debug_window_open:
                         cv2.destroyAllWindows()
                         debug_window_open = False

@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 import keyboard
 
 from src.autoshot import AutoshotController, EngineStatus, RECORD_MODES
+from src.box_overlay import BoxOverlay
 from src.config import AppConfig, HotkeysConfig, load_config, save_config
 from src.dataset_ops import run_autolabel, run_prepare_dataset
 from src.sound_radar import SoundRadarEngine, SoundRadarOverlay
@@ -16,7 +17,7 @@ HOTKEY_LABELS = [
     ("toggle_autoshot", "Вкл/Выкл автовыстрел"),
     ("switch_enemy", "Сменить цель (CT / T)"),
     ("hold_trigger", "Выстрел по удержанию"),
-    ("toggle_debug", "Дебаг-окно (рамки)"),
+    ("toggle_debug", "Рамки ИИ поверх игры"),
     ("toggle_hud", "Скрыть/Показать HUD"),
     ("toggle_panel", "Скрыть/Показать меню"),
     ("screenshot", "Разовый скриншот (raw)"),
@@ -125,8 +126,8 @@ class HudOverlay:
             self.lbl_rec.config(text=f"ЗАПИСЬ: PAUSE ({folder_name}) [{status.recorded_count}]", fg="#78828c")
 
         self.lbl_dbg.config(
-            text=f"DEBUG: {'ON' if status.show_predictions else 'OFF'}",
-            fg="#00e676" if status.show_predictions else "#78828c",
+            text=f"РАМКИ ИИ: {'ON' if status.show_boxes else 'OFF'}",
+            fg="#00e676" if status.show_boxes else "#78828c",
         )
 
         if status.model_loaded:
@@ -136,7 +137,7 @@ class HudOverlay:
 
         keys_text = (
             f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{hotkeys.switch_enemy.upper()}] Цель\n"
-            f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.toggle_debug.upper()}] Дебаг\n"
+            f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.toggle_debug.upper()}] Рамки\n"
             f"[{hotkeys.toggle_record.upper()}] Запись [{hotkeys.switch_record_mode.upper()}] Папка\n"
                f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню\n"
                f"[{hotkeys.toggle_radar.upper()}] Радар"
@@ -152,12 +153,13 @@ class AutoshotAppUI:
 
         self.root = tk.Tk()
         self.root.title("CS2 AI Autoshot — Панель управления")
-        self.root.geometry("620x560")
+        self.root.geometry("680x580")
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._setup_style()
         self.hud = HudOverlay(self.root, self.cfg)
+        self.box_overlay = BoxOverlay(self.root, self.controller.capture.region)
         self.radar_engine = SoundRadarEngine(self.cfg.sound_radar)
         self.radar_overlay = SoundRadarOverlay(self.root, self.cfg.sound_radar)
         self._last_radar_enabled = self.cfg.sound_radar.enabled
@@ -212,7 +214,10 @@ class AutoshotAppUI:
         self.btn_target = ttk.Button(btn_row, text="Цель: CT", command=self.controller.switch_enemy)
         self.btn_target.pack(side="left", expand=True, fill="x", padx=2)
 
-        self.btn_debug = ttk.Button(btn_row, text="Debug: OFF", command=self.controller.toggle_debug)
+        self.btn_boxes = ttk.Button(btn_row, text="Рамки ИИ: OFF", command=self.controller.toggle_boxes)
+        self.btn_boxes.pack(side="left", expand=True, fill="x", padx=2)
+
+        self.btn_debug = ttk.Button(btn_row, text="Окно кропа: OFF", command=self.controller.toggle_debug)
         self.btn_debug.pack(side="left", expand=True, fill="x", padx=2)
 
         self.btn_hud = ttk.Button(btn_row, text="HUD: ON", command=self.controller.toggle_hud)
@@ -560,7 +565,8 @@ class AutoshotAppUI:
 
         self.btn_auto.config(text=f"AutoShot: {'ON' if st.auto_check else 'OFF'}")
         self.btn_target.config(text=f"Цель: {'CT' if st.enemy_class == 0 else 'T'}")
-        self.btn_debug.config(text=f"Debug: {'ON' if st.show_predictions else 'OFF'}")
+        self.btn_boxes.config(text=f"Рамки ИИ: {'ON' if st.show_boxes else 'OFF'}")
+        self.btn_debug.config(text=f"Окно кропа: {'ON' if st.show_predictions else 'OFF'}")
         self.btn_hud.config(text=f"HUD: {'ON' if st.hud_visible else 'OFF'}")
 
         folder_name = RECORD_MODES.get(st.record_mode, st.record_mode)
@@ -569,6 +575,7 @@ class AutoshotAppUI:
         self.lbl_rec_info.config(text=f"Записано за сессию: {st.recorded_count} кадров")
 
         self.hud.sync(st, self.cfg.hotkeys)
+        self.box_overlay.sync(st.show_boxes, st.detections, st.enemy_class, st.model_loaded)
 
         # Синхронизация звукового радара
         if st.radar_visible != self._last_radar_enabled:
@@ -584,7 +591,7 @@ class AutoshotAppUI:
         levels = self.radar_engine.get_levels() if st.radar_visible else []
         self.radar_overlay.sync(st.radar_visible, levels)
 
-        self.root.after(33, self._poll_status)
+        self.root.after(25, self._poll_status)
 
     def _on_close(self):
         self.controller.stop()
@@ -596,5 +603,5 @@ class AutoshotAppUI:
 
     def run(self):
         self.controller.start()
-        self.root.after(33, self._poll_status)
+        self.root.after(25, self._poll_status)
         self.root.mainloop()
