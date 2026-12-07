@@ -9,6 +9,7 @@ import keyboard
 from src.autoshot import AutoshotController, EngineStatus, RECORD_MODES
 from src.config import AppConfig, HotkeysConfig, load_config, save_config
 from src.dataset_ops import run_autolabel, run_prepare_dataset
+from src.sound_radar import SoundRadarEngine, SoundRadarOverlay
 
 
 HOTKEY_LABELS = [
@@ -21,6 +22,7 @@ HOTKEY_LABELS = [
     ("screenshot", "Разовый скриншот (raw)"),
     ("toggle_record", "Старт/Пауза записи"),
     ("switch_record_mode", "Папка записи (CT/T/Mix)"),
+    ("toggle_radar", "Вкл/Выкл звуковой радар"),
 ]
 
 
@@ -136,7 +138,8 @@ class HudOverlay:
             f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{hotkeys.switch_enemy.upper()}] Цель\n"
             f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.toggle_debug.upper()}] Дебаг\n"
             f"[{hotkeys.toggle_record.upper()}] Запись [{hotkeys.switch_record_mode.upper()}] Папка\n"
-            f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню"
+               f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню\n"
+               f"[{hotkeys.toggle_radar.upper()}] Радар"
         )
         self.lbl_keys.config(text=keys_text)
 
@@ -155,6 +158,11 @@ class AutoshotAppUI:
 
         self._setup_style()
         self.hud = HudOverlay(self.root, self.cfg)
+        self.radar_engine = SoundRadarEngine(self.cfg.sound_radar)
+        self.radar_overlay = SoundRadarOverlay(self.root, self.cfg.sound_radar)
+        self._last_radar_enabled = self.cfg.sound_radar.enabled
+        if self.cfg.sound_radar.enabled:
+            self.radar_engine.start()
 
         self.hotkey_buttons = {}
         self._last_panel_visible = True
@@ -172,14 +180,17 @@ class AutoshotAppUI:
         tab_main = ttk.Frame(nb, padding=10)
         tab_data = ttk.Frame(nb, padding=10)
         tab_keys = ttk.Frame(nb, padding=10)
+        tab_radar = ttk.Frame(nb, padding=10)
 
         nb.add(tab_main, text="Управление")
         nb.add(tab_data, text="Сбор и разметка")
         nb.add(tab_keys, text="Клавиши и HUD")
+        nb.add(tab_radar, text="Звуковой радар")
 
         self._build_tab_main(tab_main)
         self._build_tab_data(tab_data)
         self._build_tab_keys(tab_keys)
+        self._build_tab_radar(tab_radar)
 
     # ---------------- Вкладка 1: Управление ----------------
     def _build_tab_main(self, parent):
@@ -231,7 +242,7 @@ class AutoshotAppUI:
         val_lbl.pack(side="right")
 
         def on_change(_v):
-            val_lbl.config(text=f"{var.get():.2f}")
+            val_lbl.config(text=f"{var.get():.3f}" if res < 0.01 else (f"{int(var.get())}" if res >= 1 else f"{var.get():.2f}"))
             callback()
 
         tk.Scale(
@@ -472,8 +483,62 @@ class AutoshotAppUI:
     def _save_all_config(self):
         self.cfg.ui.x_anylabeling_path = self.var_xany.get().strip()
         self.cfg.ui.hud_visible = self.controller.hud_visible
+        self.cfg.sound_radar.enabled = self.controller.radar_visible
         save_config(self.cfg, self.config_path)
         messagebox.showinfo("Сохранено", f"Настройки сохранены в {self.config_path}")
+
+    # ---------------- Вкладка 4: Звуковой радар ----------------
+    def _build_tab_radar(self, parent):
+        top = ttk.LabelFrame(parent, text="Локатор по звукам (WASAPI Loopback)", padding=10)
+        top.pack(fill="x", pady=(0, 8))
+
+        self.btn_radar_toggle = ttk.Button(
+            top,
+            text=f"Звуковой радар: {'ВКЛ' if self.controller.radar_visible else 'ВЫКЛ'}",
+            command=self.controller.toggle_radar,
+        )
+        self.btn_radar_toggle.pack(fill="x", pady=(0, 6))
+
+        self.lbl_radar_dev = ttk.Label(top, text=f"Устройство: {self.radar_engine.device_info_text}")
+        self.lbl_radar_dev.pack(anchor="w")
+
+        ttk.Label(
+            top,
+            text="Совет: на обычном стерео (2.0) работает направление Лево/Центр/Право.\n"
+                 "Для 360° (включая спину) включите в Windows/драйвере режим звука 5.1 или 7.1.",
+            foreground="#666666",
+            font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(4, 0))
+
+        tune = ttk.LabelFrame(parent, text="Внешний вид и чувствительность", padding=10)
+        tune.pack(fill="x", pady=(0, 8))
+
+        self.var_radar_size = tk.IntVar(value=self.cfg.sound_radar.size)
+        self.var_radar_sectors = tk.IntVar(value=self.cfg.sound_radar.sectors)
+        self.var_radar_sens = tk.DoubleVar(value=self.cfg.sound_radar.sensitivity)
+        self.var_radar_noise = tk.DoubleVar(value=self.cfg.sound_radar.noise_floor)
+        self.var_radar_decay = tk.DoubleVar(value=self.cfg.sound_radar.decay)
+        self.var_radar_alpha = tk.DoubleVar(value=self.cfg.sound_radar.opacity)
+
+        self._add_slider(tune, "Размер круга (px):", self.var_radar_size, 100, 400, 10, self._apply_radar_cfg)
+        self._add_slider(tune, "Количество секторов:", self.var_radar_sectors, 4, 32, 2, self._apply_radar_cfg)
+        self._add_slider(tune, "Чувствительность (яркость):", self.var_radar_sens, 0.5, 8.0, 0.1, self._apply_radar_cfg)
+        self._add_slider(tune, "Порог тишины (шум):", self.var_radar_noise, 0.001, 0.06, 0.001, self._apply_radar_cfg)
+        self._add_slider(tune, "Плавность затухания:", self.var_radar_decay, 0.60, 0.95, 0.01, self._apply_radar_cfg)
+        self._add_slider(tune, "Прозрачность радара:", self.var_radar_alpha, 0.35, 1.0, 0.05, self._apply_radar_cfg)
+
+        ttk.Button(parent, text="Сохранить настройки радара в config.yaml", command=self._save_all_config).pack(anchor="w")
+
+    def _apply_radar_cfg(self):
+        sr = self.cfg.sound_radar
+        sr.size = int(self.var_radar_size.get())
+        sr.sectors = int(self.var_radar_sectors.get())
+        sr.sensitivity = round(float(self.var_radar_sens.get()), 2)
+        sr.noise_floor = round(float(self.var_radar_noise.get()), 3)
+        sr.decay = round(float(self.var_radar_decay.get()), 2)
+        sr.opacity = round(float(self.var_radar_alpha.get()), 2)
+        self.radar_overlay.set_opacity(sr.opacity)
+        self.radar_overlay.rebuild_geometry()
 
     # ---------------- Обновление UI ----------------
     def _poll_status(self):
@@ -504,15 +569,32 @@ class AutoshotAppUI:
         self.lbl_rec_info.config(text=f"Записано за сессию: {st.recorded_count} кадров")
 
         self.hud.sync(st, self.cfg.hotkeys)
-        self.root.after(80, self._poll_status)
+
+        # Синхронизация звукового радара
+        if st.radar_visible != self._last_radar_enabled:
+            self._last_radar_enabled = st.radar_visible
+            self.cfg.sound_radar.enabled = st.radar_visible
+            if st.radar_visible:
+                self.radar_engine.start()
+            else:
+                self.radar_engine.stop()
+
+        self.btn_radar_toggle.config(text=f"Звуковой радар: {'ВКЛ' if st.radar_visible else 'ВЫКЛ'}")
+        self.lbl_radar_dev.config(text=f"Устройство: {self.radar_engine.device_info_text}")
+        levels = self.radar_engine.get_levels() if st.radar_visible else []
+        self.radar_overlay.sync(st.radar_visible, levels)
+
+        self.root.after(33, self._poll_status)
 
     def _on_close(self):
         self.controller.stop()
+        self.radar_engine.stop()
+        self.cfg.sound_radar.enabled = self.controller.radar_visible
         self.cfg.ui.hud_visible = self.controller.hud_visible
         save_config(self.cfg, self.config_path)
         self.root.destroy()
 
     def run(self):
         self.controller.start()
-        self.root.after(80, self._poll_status)
+        self.root.after(33, self._poll_status)
         self.root.mainloop()

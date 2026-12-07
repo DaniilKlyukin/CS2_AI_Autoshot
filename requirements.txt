@@ -10,3 +10,4 @@ PyYAML>=6.0.1
 numpy>=1.26.0
 onnx>=1.15.0
 onnxslim>=0.1.34
+PyAudioWPatch>=0.2.12.7

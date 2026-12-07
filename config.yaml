@@ -34,6 +34,7 @@ hotkeys:
   toggle_panel: "f7"
   toggle_record: "f8"
   switch_record_mode: "f9"
+  toggle_radar: "f10"
 
 ui:
   hud_visible: true
@@ -41,6 +42,17 @@ ui:
   hud_y: 20
   hud_opacity: 0.85
   x_anylabeling_path: ""
+
+sound_radar:
+  enabled: true
+  size: 200
+  sectors: 8
+  sensitivity: 2.5
+  noise_floor: 0.008
+  decay: 0.84
+  opacity: 0.85
+  x: 20
+  y: 260
 
 train:
   data_yaml: "dataset/data.yaml"

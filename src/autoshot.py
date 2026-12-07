@@ -36,6 +36,7 @@ class EngineStatus:
     model_info: str
     latency_ms: float
     crop_size: int
+    radar_visible: bool
 
 
 class SoundBank:
@@ -101,6 +102,7 @@ class AutoshotController:
         self.hud_visible = cfg.ui.hud_visible
         self.panel_visible = True
         self.latency_ms = 0.0
+        self.radar_visible = cfg.sound_radar.enabled
 
         # Флаг для отключения хоткеев на момент переназначения клавиш в UI
         self.is_binding_hotkey = False
@@ -150,6 +152,7 @@ class AutoshotController:
                 model_info=self.model_info,
                 latency_ms=self.latency_ms,
                 crop_size=self.capture.crop_size,
+                radar_visible=self.radar_visible,
             )
 
     def toggle_autoshot(self):
@@ -177,6 +180,10 @@ class AutoshotController:
     def toggle_panel(self):
         with self._lock:
             self.panel_visible = not self.panel_visible
+
+    def toggle_radar(self):
+        with self._lock:
+            self.radar_visible = not self.radar_visible
 
     def toggle_recording(self):
         with self._lock:
@@ -278,6 +285,9 @@ class AutoshotController:
                     elif self._safe_pressed(hk.switch_record_mode):
                         key_time_last = now
                         self.switch_record_mode()
+                    elif self._safe_pressed(hk.toggle_radar):
+                        key_time_last = now
+                        self.toggle_radar()
 
                 with self._lock:
                     auto = self.auto_check

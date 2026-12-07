@@ -49,6 +49,20 @@ class HotkeysConfig:
     toggle_panel: str = "f7"
     toggle_record: str = "f8"
     switch_record_mode: str = "f9"
+    toggle_radar: str = "f10"
+
+
+@dataclass
+class SoundRadarConfig:
+    enabled: bool = True
+    size: int = 200
+    sectors: int = 8
+    sensitivity: float = 2.5
+    noise_floor: float = 0.008
+    decay: float = 0.84
+    opacity: float = 0.85
+    x: int = 20
+    y: int = 260
 
 
 @dataclass
@@ -78,6 +92,7 @@ class AppConfig:
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     hotkeys: HotkeysConfig = field(default_factory=HotkeysConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    sound_radar: SoundRadarConfig = field(default_factory=SoundRadarConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
 
 
@@ -98,6 +113,7 @@ def load_config(path: str = "config.yaml") -> AppConfig:
         recorder=RecorderConfig(**raw.get("recorder", {})),
         hotkeys=HotkeysConfig(**raw.get("hotkeys", {})),
         ui=UiConfig(**raw.get("ui", {})),
+        sound_radar=SoundRadarConfig(**(raw.get("sound_radar") or {})),
         train=TrainConfig(**raw.get("train", {})),
     )
 
