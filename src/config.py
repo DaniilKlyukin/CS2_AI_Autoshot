@@ -63,6 +63,7 @@ class SoundRadarConfig:
     opacity: float = 0.85
     x: int = 20
     y: int = 260
+    shape_mode: str = "auto"
 
 
 @dataclass

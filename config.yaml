@@ -47,6 +47,7 @@ sound_radar:
   opacity: 0.85
   x: 32
   y: 641
+  shape_mode: auto
 train:
   data_yaml: dataset/data.yaml
   base_model: yolo26s.pt

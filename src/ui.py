@@ -243,11 +243,19 @@ class AutoshotAppUI:
         row = ttk.Frame(parent)
         row.pack(fill="x", pady=4)
         ttk.Label(row, text=label_text, width=30).pack(side="left")
-        val_lbl = ttk.Label(row, text=f"{var.get():.2f}", width=6)
+
+        def fmt(v):
+            if res >= 1:
+                return f"{int(round(float(v)))}"
+            if res < 0.01:
+                return f"{float(v):.3f}"
+            return f"{float(v):.2f}"
+
+        val_lbl = ttk.Label(row, text=fmt(var.get()), width=7)
         val_lbl.pack(side="right")
 
         def on_change(_v):
-            val_lbl.config(text=f"{var.get():.3f}" if res < 0.01 else (f"{int(var.get())}" if res >= 1 else f"{var.get():.2f}"))
+            val_lbl.config(text=fmt(var.get()))
             callback()
 
         tk.Scale(
@@ -504,6 +512,21 @@ class AutoshotAppUI:
         )
         self.btn_radar_toggle.pack(fill="x", pady=(0, 6))
 
+        shape_row = ttk.Frame(top)
+        shape_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(shape_row, text="Форма радара:").pack(side="left")
+        self.var_radar_shape = tk.StringVar(value=self.cfg.sound_radar.shape_mode)
+        cb_shape = ttk.Combobox(
+            shape_row,
+            textvariable=self.var_radar_shape,
+            values=["auto", "semicircle", "circle"],
+            state="readonly",
+            width=14,
+        )
+        cb_shape.pack(side="left", padx=6)
+        cb_shape.bind("<<ComboboxSelected>>", lambda _e: self._apply_radar_cfg())
+        ttk.Label(shape_row, text="(auto = 180° на стерео / 360° на 7.1)", foreground="#666666").pack(side="left")
+
         self.lbl_radar_dev = ttk.Label(top, text=f"Устройство: {self.radar_engine.device_info_text}")
         self.lbl_radar_dev.pack(anchor="w")
 
@@ -539,6 +562,7 @@ class AutoshotAppUI:
 
     def _apply_radar_cfg(self):
         sr = self.cfg.sound_radar
+        sr.shape_mode = self.var_radar_shape.get()
         sr.size = int(self.var_radar_size.get())
         sr.sectors = int(self.var_radar_sectors.get())
         sr.sensitivity = round(float(self.var_radar_sens.get()), 2)
@@ -546,7 +570,7 @@ class AutoshotAppUI:
         sr.decay = round(float(self.var_radar_decay.get()), 2)
         sr.opacity = round(float(self.var_radar_alpha.get()), 2)
         self.radar_overlay.set_opacity(sr.opacity)
-        self.radar_overlay.rebuild_geometry()
+        self.radar_overlay.rebuild_geometry(self.var_radar_shape.get() if self.var_radar_shape.get() in ("circle","semicircle") else ("semicircle" if sr.shape_mode == "semicircle" else "circle"))
 
     # ---------------- Обновление UI ----------------
     def _poll_status(self):
@@ -594,8 +618,11 @@ class AutoshotAppUI:
 
         self.lbl_radar_channels.config(text=f"Каналы: {self.radar_engine.channel_debug_text or '-'}")
 
-        levels = self.radar_engine.get_levels() if st.radar_visible else []
-        self.radar_overlay.sync(st.radar_visible, levels)
+        if st.radar_visible:
+            levels, active_shape = self.radar_engine.get_state()
+        else:
+            levels, active_shape = [], "circle"
+        self.radar_overlay.sync(st.radar_visible, levels, active_shape)
 
         self.root.after(25, self._poll_status)
 
