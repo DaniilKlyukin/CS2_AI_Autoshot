@@ -33,20 +33,20 @@ hotkeys:
   toggle_radar: f10
 ui:
   hud_visible: true
-  hud_x: 36
-  hud_y: 23
+  hud_x: 257
+  hud_y: 123
   hud_opacity: 0.85
   x_anylabeling_path: ''
 sound_radar:
   enabled: true
   size: 200
-  sectors: 8
+  sectors: 16
   sensitivity: 2.5
   noise_floor: 0.008
   decay: 0.84
   opacity: 0.85
-  x: 42
-  y: 290
+  x: 32
+  y: 641
 train:
   data_yaml: dataset/data.yaml
   base_model: yolo26s.pt

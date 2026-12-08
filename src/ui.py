@@ -507,6 +507,9 @@ class AutoshotAppUI:
         self.lbl_radar_dev = ttk.Label(top, text=f"Устройство: {self.radar_engine.device_info_text}")
         self.lbl_radar_dev.pack(anchor="w")
 
+        self.lbl_radar_channels = ttk.Label(top, text="Каналы: -", font=("Consolas", 8))
+        self.lbl_radar_channels.pack(anchor="w", pady=(2, 0))
+
         ttk.Label(
             top,
             text="Совет: на обычном стерео (2.0) работает направление Лево/Центр/Право.\n"
@@ -588,6 +591,9 @@ class AutoshotAppUI:
 
         self.btn_radar_toggle.config(text=f"Звуковой радар: {'ВКЛ' if st.radar_visible else 'ВЫКЛ'}")
         self.lbl_radar_dev.config(text=f"Устройство: {self.radar_engine.device_info_text}")
+
+        self.lbl_radar_channels.config(text=f"Каналы: {self.radar_engine.channel_debug_text or '-'}")
+
         levels = self.radar_engine.get_levels() if st.radar_visible else []
         self.radar_overlay.sync(st.radar_visible, levels)
 

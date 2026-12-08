@@ -1,8 +1,7 @@
-import math
 import threading
 import time
 import tkinter as tk
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import numpy as np
 
@@ -14,26 +13,28 @@ except ImportError:
 from src.config import SoundRadarConfig
 
 
+# Углы каналов (по часовой стрелке: 0° = вперёд, 90° = право, 180° = назад, -90° = лево)
 SURROUND_51_ANGLES: Dict[int, float] = {
-    0: -45.0,
-    1: 45.0,
-    2: 0.0,
-    4: -135.0,
-    5: 135.0,
+    0: -45.0,   # FL
+    1: 45.0,    # FR
+    2: 0.0,     # FC
+    4: -135.0,  # BL
+    5: 135.0,   # BR
 }
 
 SURROUND_71_ANGLES: Dict[int, float] = {
-    0: -45.0,
-    1: 45.0,
-    2: 0.0,
-    4: -150.0,
-    5: 150.0,
-    6: -90.0,
-    7: 90.0,
+    0: -45.0,   # FL
+    1: 45.0,    # FR
+    2: 0.0,     # FC
+    4: -150.0,  # BL
+    5: 150.0,   # BR
+    6: -90.0,   # SL
+    7: 90.0,    # SR
 }
 
 
 def _lerp_color(t: float) -> str:
+    """Плавный градиент яркости: тёмный -> жёлтый -> ярко-красный."""
     t = max(0.0, min(1.0, t))
     if t <= 0.02:
         return "#181d27"
@@ -53,6 +54,8 @@ def _lerp_color(t: float) -> str:
 
 
 class SoundRadarEngine:
+    """Читает звук Windows (WASAPI Loopback) в callback-режиме и вычисляет уровень по N секторам."""
+
     def __init__(self, cfg: SoundRadarConfig):
         self.cfg = cfg
         self._lock = threading.Lock()
@@ -63,6 +66,7 @@ class SoundRadarEngine:
         self.channels = 2
         self.sample_rate = 48000
         self.device_info_text = "Не запущен"
+        self.channel_debug_text = ""
         self.levels = np.zeros(max(4, cfg.sectors), dtype=np.float32)
         self._last_audio_time = 0.0
 
@@ -94,9 +98,9 @@ class SoundRadarEngine:
             self.channels = int(default_speakers["maxInputChannels"])
             self.sample_rate = int(default_speakers["defaultSampleRate"])
             mode_str = (
-                "7.1 Surround (360°)" if self.channels >= 8
-                else "5.1 Surround (360°)" if self.channels >= 6
-                else f"{self.channels}ch Stereo (L/C/R)"
+                "7.1 Surround" if self.channels >= 8
+                else "5.1 Surround" if self.channels >= 6
+                else f"{self.channels}ch Stereo"
             )
             self.device_info_text = f"{default_speakers['name']} | {mode_str}"
 
@@ -131,26 +135,43 @@ class SoundRadarEngine:
                 pass
             self._pa = None
 
-    def _compute_sector_energies(self, samples: np.ndarray, num_sectors: int) -> np.ndarray:
+    def _project_angles_to_sectors(
+        self,
+        angles_deg: np.ndarray,
+        bin_rms: np.ndarray,
+        num_sectors: int,
+    ) -> np.ndarray:
         sector_centers = np.arange(num_sectors, dtype=np.float32) * (360.0 / num_sectors)
-        sharpness = max(2.0, num_sectors / 3.5)
+        diff = (sector_centers[:, None] - angles_deg[None, :] + 180.0) % 360.0 - 180.0
 
-        if self.channels >= 6:
-            ch_map = SURROUND_71_ANGLES if self.channels >= 8 else SURROUND_51_ANGLES
-            energies = np.zeros(num_sectors, dtype=np.float32)
-            for ch_idx, angle_deg in ch_map.items():
-                if ch_idx >= self.channels:
-                    continue
-                ch_rms = float(np.sqrt(np.mean(samples[:, ch_idx] ** 2)))
-                diff_rad = np.deg2rad(sector_centers - angle_deg)
-                weights = np.maximum(0.0, np.cos(diff_rad)) ** sharpness
-                energies = np.maximum(energies, ch_rms * weights)
-            return energies
+        # Узкий гауссов луч (чем больше секторов, тем точнее направление, без засветки спины с боков)
+        sigma = max(15.0, 160.0 / num_sectors)
+        weights = np.exp(-0.5 * (diff / sigma) ** 2)
+        weights[np.abs(diff) > (sigma * 2.2)] = 0.0
 
+        return np.sqrt(np.sum((bin_rms[None, :] ** 2) * weights, axis=1)).astype(np.float32)
+
+    def _compute_sector_energies(self, samples: np.ndarray, num_sectors: int) -> np.ndarray:
         rms_total = float(np.sqrt(np.mean(samples ** 2)))
-        noise_floor = self.cfg.noise_floor
-        if rms_total <= noise_floor:
+        if rms_total <= self.cfg.noise_floor:
             return np.zeros(num_sectors, dtype=np.float32)
+
+        # Обновляем диагностику уровней по каналам
+        ch_rms_all = np.sqrt(np.mean(samples ** 2, axis=0))
+        if self.channels >= 8:
+            self.channel_debug_text = (
+                f"FL:{ch_rms_all[0]:.2f} FR:{ch_rms_all[1]:.2f} FC:{ch_rms_all[2]:.2f} | "
+                f"BL:{ch_rms_all[4]:.2f} BR:{ch_rms_all[5]:.2f} SL:{ch_rms_all[6]:.2f} SR:{ch_rms_all[7]:.2f}"
+            )
+        elif self.channels >= 6:
+            self.channel_debug_text = (
+                f"FL:{ch_rms_all[0]:.2f} FR:{ch_rms_all[1]:.2f} FC:{ch_rms_all[2]:.2f} | "
+                f"BL:{ch_rms_all[4]:.2f} BR:{ch_rms_all[5]:.2f}"
+            )
+        else:
+            l_val = ch_rms_all[0]
+            r_val = ch_rms_all[1] if self.channels >= 2 else l_val
+            self.channel_debug_text = f"L:{l_val:.2f} R:{r_val:.2f} (2.0 Stereo)"
 
         n = len(samples)
         win = np.hanning(n)[:, None]
@@ -161,6 +182,29 @@ class SoundRadarEngine:
         if not np.any(band):
             return np.zeros(num_sectors, dtype=np.float32)
 
+        # Проверяем, есть ли реальный сигнал в боковых/тыловых каналах (относительно передних)
+        front_rms = float(np.sqrt(np.mean(ch_rms_all[:2] ** 2)))
+        rear_rms = float(np.sqrt(np.mean(ch_rms_all[4:] ** 2))) if self.channels >= 6 else 0.0
+        has_real_surround = (self.channels >= 6) and (rear_rms > max(1e-4, 0.05 * front_rms))
+
+        if has_real_surround:
+            ch_map = SURROUND_71_ANGLES if self.channels >= 8 else SURROUND_51_ANGLES
+            ch_indices = [idx for idx in ch_map.keys() if idx < self.channels]
+            ch_rad = np.deg2rad([ch_map[idx] for idx in ch_indices])
+
+            mags = np.abs(spec[band][:, ch_indices])  # (K_bins, K_channels)
+            power = np.sum(mags ** 2, axis=1)
+            total_power = float(np.sum(power)) + 1e-12
+            bin_rms = rms_total * np.sqrt(power / total_power)
+
+            # Векторная сумма по всем каналам (BL + BR с одинаковой громкостью -> ровно 180°)
+            vx = np.sum(mags * np.sin(ch_rad)[None, :], axis=1)
+            vy = np.sum(mags * np.cos(ch_rad)[None, :], axis=1)
+            angles_deg = np.rad2deg(np.arctan2(vx, vy))
+
+            return self._project_angles_to_sectors(angles_deg, bin_rms, num_sectors)
+
+        # 2.0 Stereo (или 7.1 устройство с пустыми тылами, как в CS2)
         mag_l = np.abs(spec[band, 0])
         mag_r = np.abs(spec[band, 1]) if self.channels >= 2 else mag_l
 
@@ -169,11 +213,9 @@ class SoundRadarEngine:
         bin_rms = rms_total * np.sqrt(power / total_power)
 
         pan = (mag_r - mag_l) / (mag_r + mag_l + 1e-8)
-        angles_deg = pan * 90.0
+        angles_deg = pan * 90.0  # -90° (лево) .. 0° (центр) .. +90° (право)
 
-        diff_rad = np.deg2rad(sector_centers[:, None] - angles_deg[None, :])
-        weights = np.maximum(0.0, np.cos(diff_rad)) ** sharpness
-        return np.sqrt(np.sum((bin_rms[None, :] ** 2) * weights, axis=1)).astype(np.float32)
+        return self._project_angles_to_sectors(angles_deg, bin_rms, num_sectors)
 
     def _audio_callback(self, in_data, _frame_count, _time_info, _status):
         if not self._running:
@@ -213,6 +255,8 @@ class SoundRadarEngine:
 
 
 class SoundRadarOverlay:
+    """Круглый перетаскиваемый оверлей звукового локатора."""
+
     TRANSPARENT_KEY = "#010101"
 
     def __init__(self, root: tk.Tk, cfg: SoundRadarConfig):
