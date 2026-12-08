@@ -39,6 +39,8 @@ class EngineStatus:
     latency_ms: float
     crop_size: int
     radar_visible: bool
+    aim_zone: str
+    stop_on_move: bool
 
 
 class SoundBank:
@@ -159,6 +161,8 @@ class AutoshotController:
                 latency_ms=self.latency_ms,
                 crop_size=self.capture.crop_size,
                 radar_visible=self.radar_visible,
+                aim_zone=self.cfg.autoshot.aim_zone,
+                stop_on_move=self.cfg.autoshot.stop_on_move,
             )
 
     def toggle_autoshot(self):
@@ -226,9 +230,13 @@ class AutoshotController:
         except Exception:
             return False
 
+    def _is_moving(self) -> bool:
+        return any(self._safe_pressed(k) for k in ("w", "a", "s", "d"))
+
     def is_crosshair_on_enemy(self, detections: List[Detection], enemy_class: int) -> bool:
         cx = self.capture.crop_size / 2.0
         cy = self.capture.crop_size / 2.0
+        zone = self.cfg.autoshot.aim_zone
 
         for cls_id, _conf, x1, y1, x2, y2 in detections:
             if cls_id != enemy_class:
@@ -236,14 +244,23 @@ class AutoshotController:
 
             w = x2 - x1
             h = y2 - y1
-            if w >= self.cfg.autoshot.min_width_for_shrink:
-                pad_x = w * self.cfg.autoshot.hitbox_shrink_x
-                pad_y = h * self.cfg.autoshot.hitbox_shrink_y
-            else:
-                pad_x = 0.0
-                pad_y = 0.0
+            is_large = w >= self.cfg.autoshot.min_width_for_shrink
 
-            if (x1 + pad_x) <= cx <= (x2 - pad_x) and (y1 + pad_y) <= cy <= (y2 - pad_y):
+            if zone == "head":
+                pad_x = w * max(self.cfg.autoshot.hitbox_shrink_x, 0.22) if is_large else w * 0.10
+                top_y = y1 + h * 0.02
+                bot_y = y1 + h * (0.28 if is_large else 0.35)
+            elif zone == "torso":
+                pad_x = w * self.cfg.autoshot.hitbox_shrink_x if is_large else 0.0
+                top_y = y1 + h * 0.03
+                bot_y = y1 + h * 0.65
+            else:
+                pad_x = w * self.cfg.autoshot.hitbox_shrink_x if is_large else 0.0
+                pad_y = h * self.cfg.autoshot.hitbox_shrink_y if is_large else 0.0
+                top_y = y1 + pad_y
+                bot_y = y2 - pad_y
+
+            if (x1 + pad_x) <= cx <= (x2 - pad_x) and top_y <= cy <= bot_y:
                 return True
         return False
 
@@ -265,6 +282,7 @@ class AutoshotController:
         shoot_time_last = 0.0
         record_time_last = 0.0
         debug_window_open = False
+        hit_streak = 0
 
         try:
             while self._running:
@@ -347,13 +365,26 @@ class AutoshotController:
                         debug_window_open = False
 
                     # Стреляем ТОЛЬКО если активен AutoShot или зажат F4
-                    if trigger_active and self.is_crosshair_on_enemy(detections, enemy_cls) and can_shoot:
-                        mouse.click("left")
-                        shoot_time_last = time.perf_counter()
+                    if trigger_active:
+                        if self.is_crosshair_on_enemy(detections, enemy_cls):
+                            hit_streak += 1
+                        else:
+                            hit_streak = 0
+
+                        req_frames = max(1, int(self.cfg.autoshot.confirm_frames))
+                        moving_blocked = self.cfg.autoshot.stop_on_move and self._is_moving()
+
+                        if hit_streak >= req_frames and can_shoot and not moving_blocked:
+                            mouse.click("left")
+                            shoot_time_last = time.perf_counter()
+                            hit_streak = 0
+                    else:
+                        hit_streak = 0
                 else:
                     with self._lock:
                         if self.last_detections:
                             self.last_detections = []
+                    hit_streak = 0
                     if not show_dbg and debug_window_open:
                         cv2.destroyAllWindows()
                         debug_window_open = False

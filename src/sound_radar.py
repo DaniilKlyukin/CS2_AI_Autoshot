@@ -1,3 +1,4 @@
+import ctypes
 import threading
 import time
 import tkinter as tk
@@ -66,6 +67,7 @@ class SoundRadarEngine:
         self.levels = np.zeros(max(4, cfg.sectors), dtype=np.float32)
         self._last_audio_time = 0.0
         self._last_surround_time = 0.0
+        self._last_lmb_time = 0.0
         self.effective_shape = "semicircle" if cfg.shape_mode == "semicircle" else "circle"
 
     def is_available(self) -> bool:
@@ -235,9 +237,27 @@ class SoundRadarEngine:
         angles_deg = pan * 90.0
         return self._project_angles_to_sectors(angles_deg, bin_rms, num_sectors, shape), shape
 
+    def _is_own_shot_active(self) -> bool:
+        if not self.cfg.ignore_own_shots:
+            return False
+        now = time.perf_counter()
+        try:
+            if ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000:
+                self._last_lmb_time = now
+                return True
+        except Exception:
+            pass
+        return (now - self._last_lmb_time) * 1000.0 < float(self.cfg.own_shot_mute_ms)
+
     def _audio_callback(self, in_data, _frame_count, _time_info, _status):
         if not self._running:
             return (None, pyaudio.paComplete)
+
+        if self._is_own_shot_active():
+            with self._lock:
+                self.levels *= self.cfg.decay
+                self._last_audio_time = time.perf_counter()
+            return (None, pyaudio.paContinue)
 
         try:
             raw = np.frombuffer(in_data, dtype=np.int16).astype(np.float32) / 32768.0

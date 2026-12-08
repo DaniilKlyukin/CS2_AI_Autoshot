@@ -110,9 +110,15 @@ class HudOverlay:
             return
 
         if status.auto_check:
-            self.lbl_auto.config(text="AUTOSHOT: ON", fg="#00e676")
+            zone_map = {"torso": "ТОРС", "head": "ГОЛОВА", "full": "ВЕСЬ"}
+            z_txt = zone_map.get(status.aim_zone, status.aim_zone)
+            move_txt = " | WASD-STOP" if status.stop_on_move else ""
+            self.lbl_auto.config(text=f"AUTOSHOT: ON ({z_txt}{move_txt})", fg="#00e676")
         else:
-            self.lbl_auto.config(text="AUTOSHOT: OFF", fg="#78828c")
+            zone_map = {"torso": "ТОРС", "head": "ГОЛОВА", "full": "ВЕСЬ"}
+            z_txt = zone_map.get(status.aim_zone, status.aim_zone)
+            move_txt = " | WASD-STOP" if status.stop_on_move else ""
+            self.lbl_auto.config(text=f"AUTOSHOT: OFF ({z_txt}{move_txt})", fg="#78828c")
 
         if status.enemy_class == 0:
             self.lbl_target.config(text="ЦЕЛЬ: CT (Спецназ)", fg="#40c4ff")
@@ -153,8 +159,8 @@ class AutoshotAppUI:
 
         self.root = tk.Tk()
         self.root.title("CS2 AI Autoshot — Панель управления")
-        self.root.geometry("680x580")
-        self.root.resizable(False, False)
+        self.root.geometry("680x650")
+        self.root.resizable(True, True)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._setup_style()
@@ -234,6 +240,32 @@ class AutoshotAppUI:
         self._add_slider(tune_frame, "Пауза между выстрелами (сек):", self.var_cool, 0.04, 0.50, 0.01, self._apply_tuning)
         self._add_slider(tune_frame, "Сужение бокса по бокам:", self.var_shrink_x, 0.0, 0.30, 0.01, self._apply_tuning)
 
+        zone_row = ttk.Frame(tune_frame)
+        zone_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(zone_row, text="Зона срабатывания:", width=22).pack(side="left")
+        self.var_aim_zone = tk.StringVar(value=self.cfg.autoshot.aim_zone)
+        cb_zone = ttk.Combobox(
+            zone_row,
+            textvariable=self.var_aim_zone,
+            values=["torso", "head", "full"],
+            state="readonly",
+            width=10,
+        )
+        cb_zone.pack(side="left", padx=4)
+        cb_zone.bind("<<ComboboxSelected>>", lambda _e: self._apply_tuning())
+        ttk.Label(zone_row, text="(torso=Торс+Голова, head=Голова)", foreground="#666666").pack(side="left", padx=4)
+
+        self.var_stop_move = tk.BooleanVar(value=self.cfg.autoshot.stop_on_move)
+        ttk.Checkbutton(
+            tune_frame,
+            text="Не стрелять на бегу (пока зажаты W / A / S / D)",
+            variable=self.var_stop_move,
+            command=self._apply_tuning,
+        ).pack(anchor="w", pady=(2, 4))
+
+        self.var_confirm = tk.IntVar(value=self.cfg.autoshot.confirm_frames)
+        self._add_slider(tune_frame, "Подтверждение (кадров подряд):", self.var_confirm, 1, 4, 1, self._apply_tuning)
+
         actions_frame = ttk.Frame(parent)
         actions_frame.pack(fill="x", pady=6)
         ttk.Button(actions_frame, text="Перезагрузить модель", command=self._reload_model).pack(side="left", padx=(0, 6))
@@ -267,6 +299,9 @@ class AutoshotAppUI:
         self.cfg.model.conf_threshold = round(float(self.var_conf.get()), 2)
         self.cfg.autoshot.shoot_cooldown = round(float(self.var_cool.get()), 2)
         self.cfg.autoshot.hitbox_shrink_x = round(float(self.var_shrink_x.get()), 2)
+        self.cfg.autoshot.aim_zone = self.var_aim_zone.get()
+        self.cfg.autoshot.stop_on_move = bool(self.var_stop_move.get())
+        self.cfg.autoshot.confirm_frames = int(self.var_confirm.get())
 
     def _reload_model(self):
         ok = self.controller.reload_detector()
@@ -558,6 +593,17 @@ class AutoshotAppUI:
         self._add_slider(tune, "Плавность затухания:", self.var_radar_decay, 0.60, 0.95, 0.01, self._apply_radar_cfg)
         self._add_slider(tune, "Прозрачность радара:", self.var_radar_alpha, 0.35, 1.0, 0.05, self._apply_radar_cfg)
 
+        self.var_radar_mute_own = tk.BooleanVar(value=self.cfg.sound_radar.ignore_own_shots)
+        ttk.Checkbutton(
+            tune,
+            text="Фильтр своих выстрелов (игнорировать звук при нажатии ЛКМ)",
+            variable=self.var_radar_mute_own,
+            command=self._apply_radar_cfg,
+        ).pack(anchor="w", pady=(4, 2))
+
+        self.var_radar_mute_ms = tk.IntVar(value=self.cfg.sound_radar.own_shot_mute_ms)
+        self._add_slider(tune, "Пауза фильтра после выстрела (мс):", self.var_radar_mute_ms, 100, 500, 25, self._apply_radar_cfg)
+
         ttk.Button(parent, text="Сохранить настройки радара в config.yaml", command=self._save_all_config).pack(anchor="w")
 
     def _apply_radar_cfg(self):
@@ -569,6 +615,8 @@ class AutoshotAppUI:
         sr.noise_floor = round(float(self.var_radar_noise.get()), 3)
         sr.decay = round(float(self.var_radar_decay.get()), 2)
         sr.opacity = round(float(self.var_radar_alpha.get()), 2)
+        sr.ignore_own_shots = bool(self.var_radar_mute_own.get())
+        sr.own_shot_mute_ms = int(self.var_radar_mute_ms.get())
         self.radar_overlay.set_opacity(sr.opacity)
         self.radar_overlay.rebuild_geometry(self.var_radar_shape.get() if self.var_radar_shape.get() in ("circle","semicircle") else ("semicircle" if sr.shape_mode == "semicircle" else "circle"))
 

@@ -24,9 +24,12 @@ class ModelConfig:
 class AutoshotConfig:
     shoot_cooldown: float = 0.12
     key_press_delay: float = 0.45
-    hitbox_shrink_x: float = 0.10
+    hitbox_shrink_x: float = 0.12
     hitbox_shrink_y: float = 0.04
     min_width_for_shrink: int = 18
+    aim_zone: str = "torso"
+    stop_on_move: bool = False
+    confirm_frames: int = 2
     default_enemy_class: int = 0
     sounds_dir: str = "assets/sounds"
 
@@ -55,15 +58,17 @@ class HotkeysConfig:
 @dataclass
 class SoundRadarConfig:
     enabled: bool = True
+    shape_mode: str = "auto"
     size: int = 200
     sectors: int = 8
     sensitivity: float = 2.5
     noise_floor: float = 0.008
     decay: float = 0.84
     opacity: float = 0.85
+    ignore_own_shots: bool = True
+    own_shot_mute_ms: int = 250
     x: int = 20
     y: int = 260
-    shape_mode: str = "auto"
 
 
 @dataclass

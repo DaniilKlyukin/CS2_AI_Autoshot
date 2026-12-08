@@ -11,9 +11,12 @@ model:
 autoshot:
   shoot_cooldown: 0.12
   key_press_delay: 0.45
-  hitbox_shrink_x: 0.1
+  hitbox_shrink_x: 0.12
   hitbox_shrink_y: 0.04
   min_width_for_shrink: 18
+  aim_zone: "torso"
+  stop_on_move: false
+  confirm_frames: 2
   default_enemy_class: 0
   sounds_dir: assets/sounds
 recorder:
@@ -40,13 +43,15 @@ ui:
 sound_radar:
   enabled: true
   size: 200
-  sectors: 16
+  sectors: 8
   sensitivity: 2.5
   noise_floor: 0.008
   decay: 0.84
   opacity: 0.85
-  x: 32
-  y: 641
+  ignore_own_shots: true
+  own_shot_mute_ms: 250
+  x: 20
+  y: 260
   shape_mode: auto
 train:
   data_yaml: dataset/data.yaml
