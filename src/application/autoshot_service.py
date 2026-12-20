@@ -1,0 +1,322 @@
+import datetime
+import threading
+import time
+from pathlib import Path
+from typing import List, Optional
+
+from src.domain.models import Detection, EngineStatus, RECORD_MODES
+from src.domain.ports import (
+    DebugViewPort,
+    DetectorPort,
+    ImageStorePort,
+    InputPort,
+    ScreenGrabberPort,
+    SoundPort,
+)
+from src.domain.targeting import is_crosshair_on_enemy
+
+
+class AutoshotService:
+    def __init__(
+        self,
+        cfg,
+        grabber: ScreenGrabberPort,
+        detector_factory,
+        input_port: InputPort,
+        sound_port: SoundPort,
+        debug_view: DebugViewPort,
+        image_store: ImageStorePort,
+    ):
+        self.cfg = cfg
+        self._lock = threading.Lock()
+        self.grabber = grabber
+        self.detector_factory = detector_factory
+        self.input_port = input_port
+        self.sound_port = sound_port
+        self.debug_view = debug_view
+        self.image_store = image_store
+
+        self.raw_captures_dir = Path(cfg.capture.raw_captures_dir)
+        self.raw_captures_dir.mkdir(parents=True, exist_ok=True)
+
+        self.record_base_dir = Path(cfg.recorder.output_dir)
+        for sub in RECORD_MODES.values():
+            (self.record_base_dir / sub).mkdir(parents=True, exist_ok=True)
+
+        self._detector = None
+        self.model_info = "Не загружена"
+        self.reload_detector()
+
+        self.auto_check = False
+        self.show_predictions = False
+        self.show_boxes = False
+        self.enemy_class = cfg.autoshot.default_enemy_class
+        self.recording = False
+        self.record_mode = cfg.recorder.mode if cfg.recorder.mode in RECORD_MODES else "ct"
+        self.recorded_count = 0
+        self.hud_visible = cfg.ui.hud_visible
+        self.panel_visible = True
+        self.latency_ms = 0.0
+        self.radar_visible = cfg.sound_radar.enabled
+        self.last_detections: List[Detection] = []
+
+        self.is_binding_hotkey = False
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+
+    def reload_detector(self) -> bool:
+        try:
+            det = self.detector_factory()
+            with self._lock:
+                self._detector = det
+                if getattr(det, "ort_session", None) is not None:
+                    prov = det.ort_session.get_providers()[0].replace("ExecutionProvider", "")
+                    self.model_info = f"{det.weights_path.name} ({prov})"
+                else:
+                    dev = "CUDA FP16" if det.has_cuda else "CPU"
+                    self.model_info = f"{det.weights_path.name} ({dev})"
+            return True
+        except FileNotFoundError:
+            with self._lock:
+                self._detector = None
+                self.model_info = "Нет весов (только сбор/разметка)"
+            return False
+        except Exception as exc:
+            with self._lock:
+                self._detector = None
+                self.model_info = f"Ошибка: {exc}"
+            return False
+
+    def get_status(self) -> EngineStatus:
+        with self._lock:
+            return EngineStatus(
+                auto_check=self.auto_check,
+                enemy_class=self.enemy_class,
+                show_predictions=self.show_predictions,
+                show_boxes=self.show_boxes,
+                detections=list(self.last_detections),
+                recording=self.recording,
+                record_mode=self.record_mode,
+                recorded_count=self.recorded_count,
+                hud_visible=self.hud_visible,
+                panel_visible=self.panel_visible,
+                model_loaded=self._detector is not None,
+                model_info=self.model_info,
+                latency_ms=self.latency_ms,
+                crop_size=self.grabber.crop_size,
+                radar_visible=self.radar_visible,
+                aim_zone=self.cfg.autoshot.aim_zone,
+                stop_on_move=self.cfg.autoshot.stop_on_move,
+            )
+
+    def toggle_autoshot(self):
+        with self._lock:
+            self.auto_check = not self.auto_check
+            state = self.auto_check
+        self.sound_port.play("on" if state else "off")
+
+    def switch_enemy(self):
+        with self._lock:
+            self.enemy_class = 1 if self.enemy_class == 0 else 0
+            ec = self.enemy_class
+        self.sound_port.play("t" if ec == 1 else "ct")
+
+    def toggle_debug(self):
+        with self._lock:
+            self.show_predictions = not self.show_predictions
+            state = self.show_predictions
+        self.sound_port.play("on" if state else "off")
+
+    def toggle_boxes(self):
+        with self._lock:
+            self.show_boxes = not self.show_boxes
+            if not self.show_boxes:
+                self.last_detections = []
+            state = self.show_boxes
+        self.sound_port.play("on" if state else "off")
+
+    def toggle_hud(self):
+        with self._lock:
+            self.hud_visible = not self.hud_visible
+
+    def toggle_panel(self):
+        with self._lock:
+            self.panel_visible = not self.panel_visible
+
+    def toggle_radar(self):
+        with self._lock:
+            self.radar_visible = not self.radar_visible
+
+    def toggle_recording(self):
+        with self._lock:
+            self.recording = not self.recording
+            state = self.recording
+        self.sound_port.play("on" if state else "off")
+
+    def switch_record_mode(self):
+        modes = list(RECORD_MODES.keys())
+        with self._lock:
+            idx = modes.index(self.record_mode) if self.record_mode in modes else 0
+            self.record_mode = modes[(idx + 1) % len(modes)]
+
+    def take_manual_screenshot(self):
+        self.sound_port.play("shot")
+        img = self.grabber.grab_pil_rgb()
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        with self._lock:
+            rec_mode = self.record_mode
+        folder = self.record_base_dir / RECORD_MODES[rec_mode]
+        stem = str(folder / f"{rec_mode}_{ts}")
+        self.image_store.save_compact(
+            img,
+            stem,
+            fmt=self.cfg.recorder.image_format,
+            quality=self.cfg.recorder.image_quality,
+        )
+        with self._lock:
+            self.recorded_count += 1
+
+    def _safe_pressed(self, hotkey: str) -> bool:
+        return self.input_port.is_pressed(hotkey)
+
+    def _is_moving(self) -> bool:
+        return any(self._safe_pressed(k) for k in ("w", "a", "s", "d"))
+
+    def start(self):
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+
+    def _loop(self):
+        self.sound_port.play("start")
+        key_time_last = time.perf_counter()
+        shoot_time_last = 0.0
+        record_time_last = 0.0
+        debug_window_open = False
+        hit_streak = 0
+        shot_key_was_down = False
+        shot_last_time = 0.0
+
+        try:
+            while self._running:
+                now = time.perf_counter()
+                hk = self.cfg.hotkeys
+
+                can_press_key = (now - key_time_last) >= self.cfg.autoshot.key_press_delay
+                can_shoot = (now - shoot_time_last) >= self.cfg.autoshot.shoot_cooldown
+
+                shot_key_down = self._safe_pressed(hk.screenshot)
+                if shot_key_down and not shot_key_was_down and (now - shot_last_time) >= 0.10:
+                    shot_last_time = now
+                    self.take_manual_screenshot()
+                shot_key_was_down = shot_key_down
+
+                if can_press_key:
+                    if self._safe_pressed(hk.toggle_autoshot):
+                        key_time_last = now
+                        self.toggle_autoshot()
+                    elif self._safe_pressed(hk.switch_enemy):
+                        key_time_last = now
+                        self.switch_enemy()
+                    elif self._safe_pressed(hk.toggle_debug):
+                        key_time_last = now
+                        self.toggle_boxes()
+                    elif self._safe_pressed(hk.toggle_hud):
+                        key_time_last = now
+                        self.toggle_hud()
+                    elif self._safe_pressed(hk.toggle_panel):
+                        key_time_last = now
+                        self.toggle_panel()
+                    elif self._safe_pressed(hk.toggle_record):
+                        key_time_last = now
+                        self.toggle_recording()
+                    elif self._safe_pressed(hk.switch_record_mode):
+                        key_time_last = now
+                        self.switch_record_mode()
+                    elif self._safe_pressed(hk.toggle_radar):
+                        key_time_last = now
+                        self.toggle_radar()
+
+                with self._lock:
+                    auto = self.auto_check
+                    show_dbg = self.show_predictions
+                    show_bx = self.show_boxes
+                    enemy_cls = self.enemy_class
+                    det = self._detector
+                    is_rec = self.recording
+                    rec_mode = self.record_mode
+
+                if is_rec and (now - record_time_last) >= self.cfg.recorder.interval_sec:
+                    record_time_last = now
+                    img = self.grabber.grab_pil_rgb()
+                    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+                    folder = self.record_base_dir / RECORD_MODES[rec_mode]
+                    self.image_store.save_compact(
+                        img,
+                        str(folder / f"{rec_mode}_{ts}"),
+                        fmt=self.cfg.recorder.image_format,
+                        quality=self.cfg.recorder.image_quality,
+                    )
+                    with self._lock:
+                        self.recorded_count += 1
+
+                trigger_active = auto or self.input_port.is_pressed(hk.hold_trigger)
+                need_infer = trigger_active or show_bx or show_dbg
+
+                if need_infer and det is not None:
+                    det.conf_threshold = self.cfg.model.conf_threshold
+                    t0 = time.perf_counter()
+                    frame_bgr = self.grabber.grab_bgr()
+                    detections = det.predict(frame_bgr)
+                    lat = (time.perf_counter() - t0) * 1000.0
+
+                    with self._lock:
+                        self.latency_ms = lat
+                        self.last_detections = detections if show_bx else []
+
+                    if show_dbg:
+                        self.debug_view.show(frame_bgr, detections, enemy_cls, lat)
+                        debug_window_open = True
+                    elif debug_window_open:
+                        self.debug_view.close()
+                        debug_window_open = False
+
+                    if trigger_active:
+                        if is_crosshair_on_enemy(detections, self.grabber.crop_size, enemy_cls, self.cfg.autoshot):
+                            hit_streak += 1
+                        else:
+                            hit_streak = 0
+
+                        req_frames = max(1, int(self.cfg.autoshot.confirm_frames))
+                        moving_blocked = self.cfg.autoshot.stop_on_move and self._is_moving()
+
+                        if hit_streak >= req_frames and can_shoot and not moving_blocked:
+                            self.input_port.click_left()
+                            shoot_time_last = time.perf_counter()
+                            hit_streak = 0
+                    else:
+                        hit_streak = 0
+                else:
+                    with self._lock:
+                        if self.last_detections:
+                            self.last_detections = []
+                    hit_streak = 0
+                    if not show_dbg and debug_window_open:
+                        self.debug_view.close()
+                        debug_window_open = False
+                    elif show_dbg and det is None:
+                        frame_bgr = self.grabber.grab_bgr()
+                        h, w = frame_bgr.shape[:2]
+                        self.debug_view.show_raw(frame_bgr)
+                        debug_window_open = True
+                    time.sleep(0.005)
+        finally:
+            if debug_window_open:
+                self.debug_view.close()
