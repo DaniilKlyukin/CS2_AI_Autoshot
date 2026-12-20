@@ -12,6 +12,16 @@ class TrainingService:
         self.train_cfg = train_cfg
         self.model_img_size = model_img_size
 
+    @property
+    def cuda_available(self) -> bool:
+        return torch.cuda.is_available()
+
+    @property
+    def cuda_device_text(self) -> str:
+        if torch.cuda.is_available():
+            return f"NVIDIA CUDA ({torch.cuda.get_device_name(0)})"
+        return "CPU (CUDA не найдена — для обучения лучше Google Colab!)"
+
     def train(self, epochs: int, batch: int, base_model: str, data_yaml: str, on_done=None) -> str:
         device = 0 if torch.cuda.is_available() else "cpu"
         data_yaml_abs = str(Path(data_yaml).resolve())

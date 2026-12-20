@@ -1,13 +1,19 @@
 import threading
 from pathlib import Path
 from typing import Callable, Optional, Tuple
-
 import cv2
 import numpy as np
 from PIL import Image
 
+from src.domain.ports import ImageStorePort
+
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+class MediaStore(ImageStorePort):
+    def save_compact(self, image, stem_path: str, fmt: str = "jpg", quality: int = 92) -> str:
+        return save_compact(image, stem_path, fmt=fmt, quality=quality)
 
 
 def save_compact(img, stem_path: str, fmt: str = "jpg", quality: int = 92) -> str:

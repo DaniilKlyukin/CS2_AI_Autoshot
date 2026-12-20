@@ -1,22 +1,8 @@
-import ctypes
 import tkinter as tk
-from typing import List, Tuple
+from typing import List
 
-from src.detector import Detection
-
-
-def _make_clickthrough(win: tk.Toplevel):
-    """Делает окно на Windows полностью проницаемым для кликов мыши."""
-    try:
-        win.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
-        GWL_EXSTYLE = -20
-        WS_EX_LAYERED = 0x00080000
-        WS_EX_TRANSPARENT = 0x00000020
-        style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT)
-    except Exception:
-        pass
+from src.domain.models import Detection
+from src.ui.win32_helpers import make_clickthrough
 
 
 class BoxOverlay:
@@ -24,7 +10,7 @@ class BoxOverlay:
 
     TRANSPARENT_KEY = "#010101"
 
-    def __init__(self, root: tk.Tk, region: Tuple[int, int, int, int]):
+    def __init__(self, root: tk.Tk, region: tuple[int, int, int, int]):
         x0, y0, x1, y1 = region
         size = x1 - x0
         self.size = size
@@ -51,14 +37,14 @@ class BoxOverlay:
         )
         self.canvas.pack()
 
-        _make_clickthrough(self.win)
+        make_clickthrough(self.win)
         self.win.withdraw()
 
     def sync(self, enabled: bool, detections: List[Detection], enemy_class: int, model_loaded: bool):
         is_visible = bool(self.win.winfo_viewable())
         if enabled and not is_visible:
             self.win.deiconify()
-            _make_clickthrough(self.win)
+            make_clickthrough(self.win)
         elif not enabled and is_visible:
             self.win.withdraw()
 
@@ -67,7 +53,6 @@ class BoxOverlay:
 
         self.canvas.delete("all")
 
-        # Лёгкие уголки, показывающие границы зоны зрения ИИ (640x640)
         s = self.size - 1
         c_len = 16
         border_col = "#2b4257"
@@ -85,11 +70,10 @@ class BoxOverlay:
             return
 
         for cls_id, conf, x1, y1, x2, y2 in detections:
-            is_target = (cls_id == enemy_class)
+            is_target = cls_id == enemy_class
             color = "#00b0ff" if cls_id == 0 else "#ff3d3d"
             cls_name = "CT" if cls_id == 0 else "T"
 
-            # Цель рисуем сплошной жирной рамкой, союзника — тонкой пунктирной
             self.canvas.create_rectangle(
                 x1, y1, x2, y2,
                 outline=color,

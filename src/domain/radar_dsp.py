@@ -87,9 +87,6 @@ def compute_sector_energies(
     shape_mode: str,
     last_surround_time: float,
     now: float,
-    last_lmb_time: float,
-    own_shot_mute_ms: float,
-    ignore_own_shots: bool,
     decay: float,
     levels: np.ndarray,
 ) -> tuple[np.ndarray, str, float]:
@@ -99,6 +96,8 @@ def compute_sector_energies(
     rear_rms = float(np.sqrt(np.mean(ch_rms_all[4:] ** 2))) if channels >= 6 else 0.0
     has_real_surround = (channels >= 6) and (rear_rms > max(1e-4, 0.05 * front_rms))
 
+    if has_real_surround:
+        last_surround_time = now
     shape = resolve_shape(shape_mode, has_real_surround, last_surround_time, now)
 
     rms_total = float(np.sqrt(np.mean(samples ** 2)))

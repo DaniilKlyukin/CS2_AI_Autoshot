@@ -17,14 +17,14 @@ from src.domain.models import (
 
 def _build_cfg(raw: dict) -> AppConfig:
     return AppConfig(
-        capture=CaptureConfig(**raw.get("capture", {})),
-        model=ModelConfig(**raw.get("model", {})),
-        autoshot=AutoshotConfig(**raw.get("autoshot", {})),
-        recorder=RecorderConfig(**raw.get("recorder", {})),
-        hotkeys=HotkeysConfig(**raw.get("hotkeys", {})),
-        ui=UiConfig(**raw.get("ui", {})),
+        capture=CaptureConfig(**(raw.get("capture") or {})),
+        model=ModelConfig(**(raw.get("model") or {})),
+        autoshot=AutoshotConfig(**(raw.get("autoshot") or {})),
+        recorder=RecorderConfig(**(raw.get("recorder") or {})),
+        hotkeys=HotkeysConfig(**(raw.get("hotkeys") or {})),
+        ui=UiConfig(**(raw.get("ui") or {})),
         sound_radar=SoundRadarConfig(**(raw.get("sound_radar") or {})),
-        train=TrainConfig(**raw.get("train", {})),
+        train=TrainConfig(**(raw.get("train") or {})),
     )
 
 

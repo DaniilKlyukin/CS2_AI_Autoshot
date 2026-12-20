@@ -1,0 +1,35 @@
+[project]
+name = "cs2-autoshot"
+version = "1.0.0"
+requires-python = ">=3.10"
+dependencies = [
+    "ultralytics>=8.4.0",
+    "opencv-python>=4.9.0",
+    "dxcam>=0.0.5",
+    "mss>=9.0.1",
+    "keyboard>=0.13.5",
+    "mouse>=0.7.1",
+    "pygame>=2.5.2",
+    "Pillow>=10.0.0",
+    "PyYAML>=6.0.1",
+    "numpy>=1.26.0",
+    "onnx>=1.15.0",
+    "onnxslim>=0.1.34",
+    "PyAudioWPatch>=0.2.12.7",
+]
+
+[tool.importlinter]
+contracts = [
+    {name = "domain: только stdlib + numpy", contract_type = "freeze", source_module = "src.domain", allowed_modules = ["stdlib", "numpy"]},
+    {name = "ui: без драйверов и адаптеров", contract_type = "forbidden", source_module = "src.ui", forbidden_modules = ["torch", "cv2", "ultralytics", "keyboard", "mouse", "pyaudiowpatch", "yt_dlp", "dxcam", "mss", "PIL", "src.adapters"]},
+    {name = "application: без tkinter", contract_type = "forbidden", source_module = "src.application", forbidden_modules = ["tkinter"]},
+]
+
+[tool.mypy]
+python_version = "3.13"
+warn_return_any = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
