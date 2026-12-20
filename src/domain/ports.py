@@ -1,7 +1,7 @@
 from typing import Callable, List, Optional, Protocol
 import numpy as np
 
-from .models import Detection, EngineStatus, RadarSnapshot
+from .models import AppConfig, Detection, EngineStatus, RadarSnapshot
 
 
 class ScreenGrabberPort(Protocol):
@@ -72,11 +72,9 @@ class AudioLoopbackPort(Protocol):
 
     def is_available(self) -> bool: ...
 
-    @property
-    def device_info_text(self) -> str: ...
+    device_info_text: str
 
-    @property
-    def channel_debug_text(self) -> str: ...
+    channel_debug_text: str
 
 
 class TrainingPort(Protocol):
