@@ -17,7 +17,6 @@ from src.config import AppConfig, HotkeysConfig, load_config, save_config
 from src.dataset_ops import (
     pack_dataset_zip,
     run_autolabel,
-    run_convert_legacy_masks,
     run_prepare_dataset,
 )
 from src.sound_radar import SoundRadarEngine, SoundRadarOverlay
@@ -496,9 +495,6 @@ class AutoshotAppUI:
     def _run_prepare_dataset(self):
         base = Path(self.cfg.recorder.output_dir)
         sources = [str(base / sub) for sub in RECORD_MODES.values()]
-        legacy_conv = base / "legacy_converted"
-        if legacy_conv.exists():
-            sources.append(str(legacy_conv))
         try:
             train_n, val_n, yaml_path = run_prepare_dataset(
                 sources,
@@ -864,32 +860,8 @@ class AutoshotAppUI:
         has_cuda = torch.cuda.is_available()
         dev_text = f"NVIDIA CUDA ({torch.cuda.get_device_name(0)})" if has_cuda else "CPU (CUDA не найдена — для обучения лучше Google Colab!)"
 
-        # 1. Конвертер старых масок
-        leg_frame = ttk.LabelFrame(parent, text="1. Конвертер старых масок (v1 images/ + masks/ -> YOLO)", padding=10)
-        leg_frame.pack(fill="x", pady=(0, 8))
-
-        r1 = ttk.Frame(leg_frame)
-        r1.pack(fill="x", pady=2)
-        ttk.Label(r1, text="images:", width=8).pack(side="left")
-        self.var_leg_img = tk.StringVar(value="legacy/256x256/images")
-        ttk.Entry(r1, textvariable=self.var_leg_img).pack(side="left", fill="x", expand=True, padx=4)
-        ttk.Button(r1, text="...", width=4, command=lambda: self._pick_dir(self.var_leg_img)).pack(side="left")
-
-        r2 = ttk.Frame(leg_frame)
-        r2.pack(fill="x", pady=2)
-        ttk.Label(r2, text="masks:", width=8).pack(side="left")
-        self.var_leg_mask = tk.StringVar(value="legacy/256x256/masks")
-        ttk.Entry(r2, textvariable=self.var_leg_mask).pack(side="left", fill="x", expand=True, padx=4)
-        ttk.Button(r2, text="...", width=4, command=lambda: self._pick_dir(self.var_leg_mask)).pack(side="left")
-
-        ttk.Button(
-            leg_frame,
-            text="Конвертировать в dataset/raw_session/legacy_converted",
-            command=self._run_legacy_convert,
-        ).pack(anchor="w", pady=(6, 0))
-
-        # 2. Обучение / Colab
-        tr_frame = ttk.LabelFrame(parent, text="2. Обучение модели (train.py) / Архив для Google Colab", padding=10)
+        # 1. Обучение модели / Архив для Google Colab
+        tr_frame = ttk.LabelFrame(parent, text="1. Обучение модели / Архив для Google Colab", padding=10)
         tr_frame.pack(fill="x", pady=(0, 8))
 
         ttk.Label(tr_frame, text=f"Устройство обучения: {dev_text}", foreground="#008000" if has_cuda else "#b26a00").pack(
@@ -924,8 +896,8 @@ class AutoshotAppUI:
         self.lbl_tr_status = ttk.Label(tr_frame, text="Ожидание")
         self.lbl_tr_status.pack(anchor="w", pady=(4, 0))
 
-        # 3. Экспорт модели
-        ex_frame = ttk.LabelFrame(parent, text="3. Экспорт модели под текущую GPU (export_model.py)", padding=10)
+        # 2. Экспорт модели под текущую GPU
+        ex_frame = ttk.LabelFrame(parent, text="2. Экспорт модели под текущую GPU", padding=10)
         ex_frame.pack(fill="x")
 
         ex_r1 = ttk.Frame(ex_frame)
@@ -948,22 +920,10 @@ class AutoshotAppUI:
         self.lbl_ex_status = ttk.Label(ex_frame, text="Ожидание")
         self.lbl_ex_status.pack(anchor="w", pady=(4, 0))
 
-    def _pick_dir(self, var: tk.StringVar):
-        chosen = filedialog.askdirectory()
-        if chosen:
-            var.set(chosen)
-
     def _browse_ex_weights(self):
         chosen = filedialog.askopenfilename(filetypes=[("PyTorch Weights", "*.pt"), ("All files", "*.*")])
         if chosen:
             self.var_ex_weights.set(chosen)
-
-    def _run_legacy_convert(self):
-        try:
-            count = run_convert_legacy_masks(self.var_leg_img.get().strip(), self.var_leg_mask.get().strip())
-            messagebox.showinfo("Готово", f"Сконвертировано {count} пар в dataset/raw_session/legacy_converted.")
-        except Exception as exc:
-            messagebox.showerror("Ошибка конвертации", str(exc))
 
     def _pack_for_colab(self):
         try:

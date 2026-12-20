@@ -24,28 +24,25 @@
 ## Структура проекта
 
 ```text
-├── app.py                         # Запуск боевого приложения
-├── train.py                       # Обучение модели YOLO26s
-├── export_model.py                # Экспорт весов под текущую GPU (.onnx / .engine)
+├── app.py                         # Единственная точка входа (игра + обучение + разметка)
 ├── config.yaml                    # Единый конфиг (кроп, пороги, пути, задержка)
 ├── requirements.txt               # Общие зависимости
 │
 ├── src/
+│   ├── __init__.py
 │   ├── config.py                  # Загрузчик config.yaml
 │   ├── capture.py                 # Захват центра экрана (DXCam / MSS)
-│   ├── detector.py                # Детектор (CUDA / DirectML / CPU)
-│   └── autoshot.py                # Логика триггера и горячие клавиши
-│
-├── tools/
-│   ├── collect_gameplay.py        # Сбор скриншотов во время игры с ботами
-│   ├── autolabel.py               # Авторазметка кадров в формат YOLO
-│   ├── prepare_dataset.py         # Сборка train/val выборки и data.yaml
-│   └── convert_masks_to_yolo.py   # Конвертер старых масок (v1) в формат YOLO
+│   ├── detector.py                # Детектор (YOLO26s: CUDA / DirectML / CPU)
+│   ├── autoshot.py                # Логика триггера и горячие клавиши
+│   ├── box_overlay.py             # Прозрачные рамки ИИ поверх игры
+│   ├── sound_radar.py             # Звуковой радар (180° / 360° + фильтр выстрелов)
+│   ├── dataset_ops.py             # Авторазметка, сборка train/val, zip для Colab
+│   ├── video_ops.py               # Нарезка видео и YouTube
+│   └── ui.py                      # Главное меню и HUD-оверлей
 │
 ├── dataset/                       # Датасет для обучения (data.yaml, images/, labels/)
 ├── models/                        # Обученные веса (best.pt / best.onnx / best.engine)
-├── assets/sounds/                 # Звуковые оповещения
-└── legacy/                        # Архив первой версии на U-Net
+└── assets/sounds/                 # Звуковые оповещения
 ```
 
 ---
@@ -75,35 +72,19 @@ pip install -r requirements.txt
 
 ## Подготовка датасета и обучение
 
+Весь пайплайн (сбор кадров, авторазметка, сборка датасета, обучение и экспорт) доступен прямо из **`app.py`** — вкладки «Сбор и разметка», «Обучение» и «Видео». Отдельные CLI-скрипты (`train.py`, `export_model.py`, `tools/`) удалены.
+
 ### 1. Сбор и авторазметка кадров
-1. Запустите оффлайн-тренировку (Deathmatch) **только с CT-ботами** (`bot_kick`, `mp_autoteambalance 0`, `bot_add_ct`), затем отдельно — **только с T-ботами** (`bot_add_t`).
-2. Во время игры запустите сборщик кадров:
-   ```bash
-   python tools/collect_gameplay.py
-   ```
-   * `F8` — старт/пауза записи кадров
-   * `F9` — переключение папки (`ct_only` / `t_only` / `mixed`)
-   * `F10` — выход
-3. Запустите авторазметку:
-   ```bash
-   python tools/autolabel.py --images_dir dataset/raw_session/ct_only --mode coco_ct
-   python tools/autolabel.py --images_dir dataset/raw_session/t_only --mode coco_t
-   ```
-   *(Для смешанных игр после появления первой обученной модели используйте `--mode custom`.)*
-4. Откройте папки в **X-AnyLabeling** (`Open Dir`, формат YOLO), пролистайте кадры клавишами `A`/`D` и поправьте неточности. Пустые кадры без врагов оставляйте с пустым `.txt` — это снижает ложные срабатывания.
-5. Соберите итоговый датасет (85% `train` / 15% `val` + `dataset/data.yaml`):
-   ```bash
-   python tools/prepare_dataset.py
-   ```
+1. Запустите `python app.py` и перейдите на вкладку **«Сбор и разметка»**.
+2. Запустите оффлайн-тренировку (Deathmatch) **только с CT-ботами** (`bot_kick`, `mp_autoteambalance 0`, `bot_add_ct`), затем отдельно — **только с T-ботами** (`bot_add_t`).
+3. Собирайте кадры кнопкой «Снимок сейчас» или автозаписью (`F8`). Переключайте папки (`ct_only` / `t_only` / `mixed`) кнопкой «Папка» (`F9`).
+4. Запустите авторазметку — выберите папку, режим (`coco_ct` / `coco_t` / `custom`) и порог `conf`, нажмите «Запустить авторазметку».
+5. Откройте папки в **X-AnyLabeling** (формат YOLO), пролистайте кадры клавишами `A`/`D` и поправьте неточности. Пустые кадры без врагов оставляйте с пустым `.txt` — это снижает ложные срабатывания.
+6. Соберите итоговый датасет (85% `train` / 15% `val` + `dataset/data.yaml`) кнопкой «Собрать финальный датасет».
 
 ### 2. Обучение и экспорт
-* **На ПК с NVIDIA GPU:**
-  ```bash
-  python train.py
-  python export_model.py --format auto
-  ```
-* **На ПК с AMD GPU (рекомендуется обучение в Google Colab на T4 GPU):**
-  Загрузите `dataset/` в Google Colab, обучите `yolo26s.pt` (`imgsz=640`), экспортируйте в ONNX и положите `best.pt` / `best.onnx` в папку `models/`.
+* **На ПК с NVIDIA GPU:** во вкладке «Обучение» укажите базовую модель, эпохи и batch, нажмите «Запустить обучение локально». Лучшие веса скопируются в `models/best.pt`. Затем нажмите «Экспортировать и перезагрузить модель» для ONNX/TensorRT.
+* **На ПК с AMD GPU (рекомендуется обучение в Google Colab на T4 GPU):** нажмите «Сделать dataset.zip для Colab», загрузите архив в Google Colab, обучите `yolo26s.pt` (`imgsz=640`), экспортируйте в ONNX и положите `best.pt` / `best.onnx` в папку `models/`.
 
 ---
 
