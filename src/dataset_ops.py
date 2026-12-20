@@ -1,8 +1,11 @@
 import random
 import shutil
+import zipfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+import cv2
+import numpy as np
 import torch
 import yaml
 from ultralytics import YOLO
@@ -85,6 +88,7 @@ def run_prepare_dataset(
     source_dirs: List[str],
     out_dataset_dir: str = "dataset",
     val_split: float = 0.15,
+    clear_existing: bool = True,
 ) -> Tuple[int, int, str]:
     """
     Собирает проверенные картинки и .txt из source_dirs в train/val и генерирует data.yaml.
@@ -105,6 +109,12 @@ def run_prepare_dataset(
 
     if not pairs:
         raise ValueError("Не найдено ни одной картинки в указанных исходных папках.")
+
+    if clear_existing:
+        for sub in ("images", "labels"):
+            target = out_dir / sub
+            if target.exists():
+                shutil.rmtree(target)
 
     random.seed(42)
     random.shuffle(pairs)
@@ -138,3 +148,79 @@ def run_prepare_dataset(
         yaml.dump(data_yaml, f, sort_keys=False, allow_unicode=True)
 
     return train_count, val_count, str(data_yaml_path)
+
+
+def pack_dataset_zip(dataset_dir: str = "dataset", out_zip: str = "dataset.zip") -> str:
+    """Упаковывает только data.yaml, images/ и labels/ (без raw_session и temp_videos) для Google Colab."""
+    base = Path(dataset_dir)
+    if not (base / "data.yaml").exists() or not (base / "images").exists():
+        raise FileNotFoundError("Сначала соберите датасет (data.yaml и images/ не найдены).")
+
+    zip_path = Path(out_zip).resolve()
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.write(base / "data.yaml", arcname="data.yaml")
+        for sub in ("images", "labels"):
+            sub_dir = base / sub
+            if sub_dir.exists():
+                for file_path in sub_dir.rglob("*"):
+                    if file_path.is_file():
+                        zf.write(file_path, arcname=str(file_path.relative_to(base)))
+    return str(zip_path)
+
+
+def run_convert_legacy_masks(
+    src_images_dir: str,
+    src_masks_dir: str,
+    out_dir: str = "dataset/raw_session/legacy_converted",
+    min_box_area: int = 16,
+) -> int:
+    """Конвертирует старые сине-красные маски (v1) в формат YOLO (.txt рядом с картинкой)."""
+    img_dir = Path(src_images_dir)
+    mask_dir = Path(src_masks_dir)
+    if not img_dir.exists() or not mask_dir.exists():
+        raise FileNotFoundError("Укажите существующие папки images и masks.")
+
+    palette_rgb = np.array([[0, 0, 0], [0, 0, 255], [255, 0, 0]], dtype=np.float32)
+
+    img_files = {p.stem: p for p in img_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS}
+    mask_files = {p.stem: p for p in mask_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS}
+    common_stems = sorted(set(img_files.keys()) & set(mask_files.keys()))
+    if not common_stems:
+        raise ValueError("Совпадающих по имени пар image + mask не найдено.")
+
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    (out_path / "classes.txt").write_text("CT\nT\n", encoding="utf-8")
+
+    for stem in common_stems:
+        src_img = img_files[stem]
+        src_mask = mask_files[stem]
+        shutil.copy2(src_img, out_path / src_img.name)
+
+        # imdecode через read_bytes — работает с русскими буквами в путях на Windows
+        raw = np.frombuffer(src_mask.read_bytes(), dtype=np.uint8)
+        mask_bgr = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+        if mask_bgr is None:
+            continue
+
+        mask_rgb = cv2.cvtColor(mask_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+        h, w = mask_rgb.shape[:2]
+        dists = np.linalg.norm(mask_rgb[:, :, None, :] - palette_rgb[None, None, :, :], axis=-1)
+        class_map = np.argmin(dists, axis=-1)
+
+        lines = []
+        for mask_cls, yolo_cls in [(1, 0), (2, 1)]:
+            binary = (class_map == mask_cls).astype(np.uint8)
+            binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+            num_labels, _, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+            for i in range(1, num_labels):
+                x, y, bw, bh, area = stats[i]
+                if area < min_box_area or bw < 3 or bh < 3:
+                    continue
+                xc = (x + bw / 2.0) / w
+                yc = (y + bh / 2.0) / h
+                lines.append(f"{yolo_cls} {xc:.6f} {yc:.6f} {bw / w:.6f} {bh / h:.6f}")
+
+        (out_path / f"{stem}.txt").write_text("\n".join(lines), encoding="utf-8")
+
+    return len(common_stems)

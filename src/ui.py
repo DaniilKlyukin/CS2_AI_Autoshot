@@ -1,16 +1,27 @@
 import os
+import shutil
 import subprocess
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+
+import torch
+from ultralytics import YOLO
+
 import keyboard
 
 from src.autoshot import AutoshotController, EngineStatus, RECORD_MODES
 from src.box_overlay import BoxOverlay
 from src.config import AppConfig, HotkeysConfig, load_config, save_config
-from src.dataset_ops import run_autolabel, run_prepare_dataset
+from src.dataset_ops import (
+    pack_dataset_zip,
+    run_autolabel,
+    run_convert_legacy_masks,
+    run_prepare_dataset,
+)
 from src.sound_radar import SoundRadarEngine, SoundRadarOverlay
+from src.video_ops import run_extract_from_video
 
 
 HOTKEY_LABELS = [
@@ -159,7 +170,8 @@ class AutoshotAppUI:
 
         self.root = tk.Tk()
         self.root.title("CS2 AI Autoshot — Панель управления")
-        self.root.geometry("680x650")
+        self.root.geometry("740x650")
+        self.root.minsize(700, 600)
         self.root.resizable(True, True)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -174,6 +186,7 @@ class AutoshotAppUI:
 
         self.hotkey_buttons = {}
         self._last_panel_visible = True
+        self._video_stop_event = threading.Event()
         self._build_ui()
 
     def _setup_style(self):
@@ -187,16 +200,22 @@ class AutoshotAppUI:
 
         tab_main = ttk.Frame(nb, padding=10)
         tab_data = ttk.Frame(nb, padding=10)
+        tab_video = ttk.Frame(nb, padding=10)
+        tab_train = ttk.Frame(nb, padding=10)
         tab_keys = ttk.Frame(nb, padding=10)
         tab_radar = ttk.Frame(nb, padding=10)
 
         nb.add(tab_main, text="Управление")
         nb.add(tab_data, text="Сбор и разметка")
+        nb.add(tab_video, text="Видео")
+        nb.add(tab_train, text="Обучение")
         nb.add(tab_keys, text="Клавиши и HUD")
-        nb.add(tab_radar, text="Звуковой радар")
+        nb.add(tab_radar, text="Радар")
 
         self._build_tab_main(tab_main)
         self._build_tab_data(tab_data)
+        self._build_tab_video(tab_video)
+        self._build_tab_train(tab_train)
         self._build_tab_keys(tab_keys)
         self._build_tab_radar(tab_radar)
 
@@ -406,6 +425,13 @@ class AutoshotAppUI:
             command=self._run_prepare_dataset,
         ).pack(fill="x")
 
+        self.var_clear_ds = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            build_frame,
+            text="Очищать старые train/val перед сборкой",
+            variable=self.var_clear_ds,
+        ).pack(anchor="w", pady=(0, 4))
+
     def _open_raw_session(self):
         path = Path(self.cfg.recorder.output_dir).resolve()
         path.mkdir(parents=True, exist_ok=True)
@@ -470,8 +496,15 @@ class AutoshotAppUI:
     def _run_prepare_dataset(self):
         base = Path(self.cfg.recorder.output_dir)
         sources = [str(base / sub) for sub in RECORD_MODES.values()]
+        legacy_conv = base / "legacy_converted"
+        if legacy_conv.exists():
+            sources.append(str(legacy_conv))
         try:
-            train_n, val_n, yaml_path = run_prepare_dataset(sources, out_dataset_dir="dataset")
+            train_n, val_n, yaml_path = run_prepare_dataset(
+                sources,
+                out_dataset_dir="dataset",
+                clear_existing=bool(self.var_clear_ds.get()),
+            )
             messagebox.showinfo(
                 "Датасет собран",
                 f"Успешно!\ntrain: {train_n} картинок\nval: {val_n} картинок\nКонфиг: {yaml_path}",
@@ -648,6 +681,434 @@ class AutoshotAppUI:
         sr.own_shot_mute_ms = int(self.var_radar_mute_ms.get())
         self.radar_overlay.set_opacity(sr.opacity)
         self.radar_overlay.rebuild_geometry(self.var_radar_shape.get() if self.var_radar_shape.get() in ("circle","semicircle") else ("semicircle" if sr.shape_mode == "semicircle" else "circle"))
+
+    # ---------------- Вкладка 5: Видео / YouTube ----------------
+    def _build_tab_video(self, parent):
+        src_frame = ttk.LabelFrame(parent, text="Источник видео (ссылка YouTube или локальный файл)", padding=10)
+        src_frame.pack(fill="x", pady=(0, 8))
+
+        r_src = ttk.Frame(src_frame)
+        r_src.pack(fill="x", pady=(0, 6))
+        ttk.Label(r_src, text="URL / файл:", width=11).pack(side="left")
+        self.var_vid_src = tk.StringVar(value="")
+        ttk.Entry(r_src, textvariable=self.var_vid_src).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(r_src, text="Выбрать файл...", command=self._browse_video_file).pack(side="left")
+
+        r_out = ttk.Frame(src_frame)
+        r_out.pack(fill="x")
+        ttk.Label(r_out, text="Сохранять в:", width=11).pack(side="left")
+        self.var_vid_out = tk.StringVar(value="dataset/raw_session/mixed")
+        ttk.Entry(r_out, textvariable=self.var_vid_out).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(r_out, text="...", width=4, command=self._browse_video_out).pack(side="left", padx=(0, 4))
+        ttk.Button(r_out, text="Открыть", command=self._open_video_out).pack(side="left")
+
+        opt_frame = ttk.LabelFrame(parent, text="Параметры нарезки кадров", padding=10)
+        opt_frame.pack(fill="x", pady=(0, 8))
+
+        grid = ttk.Frame(opt_frame)
+        grid.pack(fill="x", pady=(0, 6))
+
+        self.var_vid_interval = tk.StringVar(value="1.0")
+        self.var_vid_start = tk.StringVar(value="0")
+        self.var_vid_end = tk.StringVar(value="0")
+        self.var_vid_max = tk.StringVar(value="400")
+        self.var_vid_diff = tk.StringVar(value="8.0")
+        self.var_vid_conf = tk.StringVar(value="0.28")
+
+        fields = [
+            ("Интервал (сек):", self.var_vid_interval, 0, 0),
+            ("Макс. кадров:", self.var_vid_max, 0, 2),
+            ("Начало (сек):", self.var_vid_start, 1, 0),
+            ("Конец (0 = всё):", self.var_vid_end, 1, 2),
+            ("Фильтр дублей:", self.var_vid_diff, 2, 0),
+            ("Порог conf:", self.var_vid_conf, 2, 2),
+        ]
+        for label, var, row, col in fields:
+            ttk.Label(grid, text=label).grid(row=row, column=col, sticky="w", padx=(0 if col == 0 else 18, 6), pady=3)
+            ttk.Entry(grid, textvariable=var, width=10).grid(row=row, column=col + 1, sticky="w", pady=3)
+
+        self.var_vid_only_players = tk.BooleanVar(value=True)
+        self.var_vid_autolabel = tk.BooleanVar(value=False)
+        self.var_vid_keep = tk.BooleanVar(value=False)
+
+        ttk.Checkbutton(
+            opt_frame,
+            text="Сохранять кадры с игроками (+ ~10% пустых как Hard Negatives)",
+            variable=self.var_vid_only_players,
+        ).pack(anchor="w", pady=(4, 1))
+        ttk.Checkbutton(
+            opt_frame,
+            text="Сразу создавать .txt разметку (если обучена models/best.pt)",
+            variable=self.var_vid_autolabel,
+        ).pack(anchor="w", pady=1)
+        ttk.Checkbutton(
+            opt_frame,
+            text="Не удалять скачанное с YouTube видео после обработки",
+            variable=self.var_vid_keep,
+        ).pack(anchor="w", pady=1)
+
+        ttk.Label(
+            opt_frame,
+            text="Совет: берите видео в 16:9 (1080p / 1440p), без растянутого 4:3 и большой вебки по центру.",
+            foreground="#666666",
+            font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(6, 0))
+
+        btn_row = ttk.Frame(parent)
+        btn_row.pack(fill="x", pady=(0, 6))
+        self.btn_vid_start = ttk.Button(btn_row, text="Загрузить и извлечь кадры", command=self._start_video_extract)
+        self.btn_vid_start.pack(side="left", expand=True, fill="x", padx=(0, 6))
+        self.btn_vid_stop = ttk.Button(btn_row, text="Остановить", command=self._stop_video_extract, width=16, state="disabled")
+        self.btn_vid_stop.pack(side="left")
+
+        self.progress_vid = ttk.Progressbar(parent, mode="determinate")
+        self.progress_vid.pack(fill="x", pady=(2, 4))
+        self.lbl_vid_status = ttk.Label(parent, text="Ожидание")
+        self.lbl_vid_status.pack(anchor="w")
+
+    def _browse_video_file(self):
+        chosen = filedialog.askopenfilename(
+            filetypes=[("Video files", "*.mp4 *.mkv *.avi *.mov *.webm"), ("All files", "*.*")]
+        )
+        if chosen:
+            self.var_vid_src.set(chosen)
+
+    def _browse_video_out(self):
+        chosen = filedialog.askdirectory(initialdir=str(Path("dataset").resolve()))
+        if chosen:
+            self.var_vid_out.set(chosen)
+
+    def _open_video_out(self):
+        path = Path(self.var_vid_out.get().strip() or "dataset/raw_session/mixed").resolve()
+        path.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(path))
+
+    def _stop_video_extract(self):
+        self._video_stop_event.set()
+        self.lbl_vid_status.config(text="Остановка...")
+        self.btn_vid_stop.config(state="disabled")
+
+    def _start_video_extract(self):
+        source = self.var_vid_src.get().strip()
+        out_dir = self.var_vid_out.get().strip() or "dataset/raw_session/mixed"
+        if not source:
+            messagebox.showwarning("Видео", "Вставьте ссылку на YouTube или выберите видеофайл!")
+            return
+
+        try:
+            interval = float(self.var_vid_interval.get().replace(",", "."))
+            start_sec = float(self.var_vid_start.get().replace(",", "."))
+            end_sec = float(self.var_vid_end.get().replace(",", "."))
+            max_frames = int(self.var_vid_max.get())
+            min_diff = float(self.var_vid_diff.get().replace(",", "."))
+            conf = float(self.var_vid_conf.get().replace(",", "."))
+        except Exception:
+            messagebox.showwarning("Видео", "Проверьте числовые параметры нарезки кадров!")
+            return
+
+        self._video_stop_event.clear()
+        self.btn_vid_start.config(state="disabled")
+        self.btn_vid_stop.config(state="normal")
+        self.progress_vid["value"] = 0
+        self.lbl_vid_status.config(text="Запуск...")
+
+        def worker():
+            try:
+                def on_prog(cur, tot, msg):
+                    pct = (cur / max(1, tot)) * 100.0
+                    self.root.after(0, lambda: (
+                        self.progress_vid.configure(value=pct),
+                        self.lbl_vid_status.configure(text=msg),
+                    ))
+
+                saved, dup, empty, stopped = run_extract_from_video(
+                    source=source,
+                    out_dir=out_dir,
+                    fov_crop_ratio=self.cfg.capture.fov_crop_ratio,
+                    fixed_crop=self.cfg.capture.fixed_crop_size,
+                    resize_to=self.cfg.model.img_size,
+                    interval=interval,
+                    start_sec=start_sec,
+                    end_sec=end_sec,
+                    max_frames=max_frames,
+                    min_diff=min_diff,
+                    only_with_players=bool(self.var_vid_only_players.get()),
+                    auto_label=bool(self.var_vid_autolabel.get()),
+                    conf=conf,
+                    fmt=self.cfg.recorder.image_format,
+                    quality=self.cfg.recorder.image_quality,
+                    keep_video=bool(self.var_vid_keep.get()),
+                    stop_event=self._video_stop_event,
+                    on_progress=on_prog,
+                )
+                prefix = "Остановлено!" if stopped else "Готово!"
+                msg = f"{prefix} Сохранено: {saved} (дубли: {dup}, пустых: {empty})"
+                self.root.after(0, lambda: (
+                    self.lbl_vid_status.configure(text=msg),
+                    self.btn_vid_start.configure(state="normal"),
+                    self.btn_vid_stop.configure(state="disabled"),
+                    self.progress_vid.configure(value=100 if not stopped else self.progress_vid["value"]),
+                ))
+            except Exception as exc:
+                self.root.after(0, lambda: (
+                    messagebox.showerror("Ошибка обработки видео", str(exc)),
+                    self.lbl_vid_status.configure(text="Ошибка"),
+                    self.btn_vid_start.configure(state="normal"),
+                    self.btn_vid_stop.configure(state="disabled"),
+                ))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ---------------- Вкладка: Обучение и экспорт ----------------
+    def _build_tab_train(self, parent):
+        has_cuda = torch.cuda.is_available()
+        dev_text = f"NVIDIA CUDA ({torch.cuda.get_device_name(0)})" if has_cuda else "CPU (CUDA не найдена — для обучения лучше Google Colab!)"
+
+        # 1. Конвертер старых масок
+        leg_frame = ttk.LabelFrame(parent, text="1. Конвертер старых масок (v1 images/ + masks/ -> YOLO)", padding=10)
+        leg_frame.pack(fill="x", pady=(0, 8))
+
+        r1 = ttk.Frame(leg_frame)
+        r1.pack(fill="x", pady=2)
+        ttk.Label(r1, text="images:", width=8).pack(side="left")
+        self.var_leg_img = tk.StringVar(value="legacy/256x256/images")
+        ttk.Entry(r1, textvariable=self.var_leg_img).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(r1, text="...", width=4, command=lambda: self._pick_dir(self.var_leg_img)).pack(side="left")
+
+        r2 = ttk.Frame(leg_frame)
+        r2.pack(fill="x", pady=2)
+        ttk.Label(r2, text="masks:", width=8).pack(side="left")
+        self.var_leg_mask = tk.StringVar(value="legacy/256x256/masks")
+        ttk.Entry(r2, textvariable=self.var_leg_mask).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(r2, text="...", width=4, command=lambda: self._pick_dir(self.var_leg_mask)).pack(side="left")
+
+        ttk.Button(
+            leg_frame,
+            text="Конвертировать в dataset/raw_session/legacy_converted",
+            command=self._run_legacy_convert,
+        ).pack(anchor="w", pady=(6, 0))
+
+        # 2. Обучение / Colab
+        tr_frame = ttk.LabelFrame(parent, text="2. Обучение модели (train.py) / Архив для Google Colab", padding=10)
+        tr_frame.pack(fill="x", pady=(0, 8))
+
+        ttk.Label(tr_frame, text=f"Устройство обучения: {dev_text}", foreground="#008000" if has_cuda else "#b26a00").pack(
+            anchor="w", pady=(0, 6)
+        )
+
+        g = ttk.Frame(tr_frame)
+        g.pack(fill="x", pady=(0, 6))
+
+        ttk.Label(g, text="Базовая модель:").grid(row=0, column=0, sticky="w", padx=(0, 6), pady=2)
+        self.var_tr_model = tk.StringVar(value=self.cfg.train.base_model)
+        ttk.Combobox(
+            g, textvariable=self.var_tr_model, values=["yolo26s.pt", "yolo26n.pt", "yolo11s.pt"], width=14
+        ).grid(row=0, column=1, sticky="w", pady=2)
+
+        ttk.Label(g, text="Эпохи:").grid(row=0, column=2, sticky="w", padx=(18, 6), pady=2)
+        self.var_tr_epochs = tk.StringVar(value=str(self.cfg.train.epochs))
+        ttk.Entry(g, textvariable=self.var_tr_epochs, width=8).grid(row=0, column=3, sticky="w", pady=2)
+
+        ttk.Label(g, text="Batch:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=2)
+        self.var_tr_batch = tk.StringVar(value=str(self.cfg.train.batch))
+        ttk.Entry(g, textvariable=self.var_tr_batch, width=8).grid(row=1, column=1, sticky="w", pady=2)
+
+        btn_tr_row = ttk.Frame(tr_frame)
+        btn_tr_row.pack(fill="x", pady=(4, 2))
+        self.btn_train_start = ttk.Button(btn_tr_row, text="Запустить обучение локально", command=self._start_train)
+        self.btn_train_start.pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ttk.Button(btn_tr_row, text="Сделать dataset.zip для Colab", command=self._pack_for_colab).pack(
+            side="left", expand=True, fill="x"
+        )
+
+        self.lbl_tr_status = ttk.Label(tr_frame, text="Ожидание")
+        self.lbl_tr_status.pack(anchor="w", pady=(4, 0))
+
+        # 3. Экспорт модели
+        ex_frame = ttk.LabelFrame(parent, text="3. Экспорт модели под текущую GPU (export_model.py)", padding=10)
+        ex_frame.pack(fill="x")
+
+        ex_r1 = ttk.Frame(ex_frame)
+        ex_r1.pack(fill="x", pady=(0, 6))
+        ttk.Label(ex_r1, text="Файл .pt:").pack(side="left")
+        self.var_ex_weights = tk.StringVar(value="models/best.pt")
+        ttk.Entry(ex_r1, textvariable=self.var_ex_weights).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(ex_r1, text="...", width=4, command=self._browse_ex_weights).pack(side="left")
+
+        ex_r2 = ttk.Frame(ex_frame)
+        ex_r2.pack(fill="x")
+        ttk.Label(ex_r2, text="Формат:").pack(side="left")
+        self.var_ex_fmt = tk.StringVar(value="auto")
+        ttk.Combobox(
+            ex_r2, textvariable=self.var_ex_fmt, values=["auto", "onnx", "engine"], state="readonly", width=10
+        ).pack(side="left", padx=(4, 12))
+        self.btn_export = ttk.Button(ex_r2, text="Экспортировать и перезагрузить модель", command=self._start_export)
+        self.btn_export.pack(side="left", fill="x", expand=True)
+
+        self.lbl_ex_status = ttk.Label(ex_frame, text="Ожидание")
+        self.lbl_ex_status.pack(anchor="w", pady=(4, 0))
+
+    def _pick_dir(self, var: tk.StringVar):
+        chosen = filedialog.askdirectory()
+        if chosen:
+            var.set(chosen)
+
+    def _browse_ex_weights(self):
+        chosen = filedialog.askopenfilename(filetypes=[("PyTorch Weights", "*.pt"), ("All files", "*.*")])
+        if chosen:
+            self.var_ex_weights.set(chosen)
+
+    def _run_legacy_convert(self):
+        try:
+            count = run_convert_legacy_masks(self.var_leg_img.get().strip(), self.var_leg_mask.get().strip())
+            messagebox.showinfo("Готово", f"Сконвертировано {count} пар в dataset/raw_session/legacy_converted.")
+        except Exception as exc:
+            messagebox.showerror("Ошибка конвертации", str(exc))
+
+    def _pack_for_colab(self):
+        try:
+            zip_path = pack_dataset_zip("dataset", "dataset.zip")
+            messagebox.showinfo("Готово", f"Архив создан:\n{zip_path}\n\nЗагрузите его на Google Диск и обучите в Colab!")
+            os.startfile(str(Path(zip_path).parent))
+        except Exception as exc:
+            messagebox.showerror("Ошибка архивации", str(exc))
+
+    def _start_train(self):
+        if not torch.cuda.is_available():
+            ok = messagebox.askyesno(
+                "Нет NVIDIA CUDA",
+                "На CPU обучение YOLO26s займёт несколько часов.\n"
+                "Рекомендуется нажать 'Сделать dataset.zip для Colab'.\n\nВсё равно запустить локально?",
+            )
+            if not ok:
+                return
+
+        try:
+            epochs = int(self.var_tr_epochs.get())
+            batch = int(self.var_tr_batch.get())
+        except Exception:
+            messagebox.showwarning("Обучение", "Проверьте поля Эпохи и Batch.")
+            return
+
+        base_model = self.var_tr_model.get().strip() or "yolo26s.pt"
+        data_yaml = str(Path(self.cfg.train.data_yaml).resolve())
+        if not Path(data_yaml).exists():
+            messagebox.showwarning("Обучение", "Файл dataset/data.yaml не найден. Сначала соберите датасет.")
+            return
+
+        self.btn_train_start.config(state="disabled")
+        self.lbl_tr_status.config(text="Идёт обучение (смотрите прогресс в консоли)...")
+
+        def worker():
+            try:
+                device = 0 if torch.cuda.is_available() else "cpu"
+                model = YOLO(base_model)
+                results = model.train(
+                    data=data_yaml,
+                    epochs=epochs,
+                    imgsz=self.cfg.model.img_size,
+                    batch=batch,
+                    device=device,
+                    patience=25,
+                    save=True,
+                    project=self.cfg.train.project,
+                    name=self.cfg.train.name,
+                    exist_ok=True,
+                    fliplr=0.5,
+                    flipud=0.0,
+                    degrees=0.0,
+                    mosaic=1.0,
+                    mixup=0.1,
+                    scale=0.5,
+                    hsv_h=0.015,
+                    hsv_s=0.4,
+                    hsv_v=0.4,
+                    close_mosaic=15,
+                )
+                best_pt = Path(results.save_dir) / "weights" / "best.pt"
+                if best_pt.exists():
+                    Path("models").mkdir(exist_ok=True)
+                    shutil.copy2(best_pt, Path("models") / "best.pt")
+
+                def done():
+                    self.lbl_tr_status.config(text="Готово! Лучшие веса скопированы в models/best.pt")
+                    self.btn_train_start.config(state="normal")
+                    self.controller.reload_detector()
+
+                self.root.after(0, done)
+            except Exception as exc:
+                self.root.after(
+                    0,
+                    lambda: (
+                        messagebox.showerror("Ошибка обучения", str(exc)),
+                        self.lbl_tr_status.config(text="Ошибка обучения"),
+                        self.btn_train_start.config(state="normal"),
+                    ),
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _start_export(self):
+        weights = self.var_ex_weights.get().strip()
+        fmt = self.var_ex_fmt.get()
+        if not Path(weights).exists():
+            messagebox.showwarning("Экспорт", f"Файл не найден: {weights}")
+            return
+
+        self.btn_export.config(state="disabled")
+        self.lbl_ex_status.config(text="Выполняется экспорт...")
+
+        def worker():
+            try:
+                has_cuda = torch.cuda.is_available()
+                if fmt == "auto":
+                    if has_cuda:
+                        try:
+                            import tensorrt  # noqa: F401
+                            target_fmt = "engine"
+                        except ImportError:
+                            target_fmt = "onnx"
+                    else:
+                        target_fmt = "onnx"
+                else:
+                    target_fmt = fmt
+
+                if target_fmt == "engine" and not has_cuda:
+                    raise RuntimeError("TensorRT (.engine) доступен только на видеокартах NVIDIA.")
+
+                device = 0 if has_cuda else "cpu"
+                use_half = (target_fmt == "engine") and has_cuda
+                exported = Path(
+                    YOLO(weights).export(
+                        format=target_fmt,
+                        imgsz=self.cfg.model.img_size,
+                        half=use_half,
+                        simplify=True,
+                        device=device,
+                    )
+                )
+                target = Path("models") / exported.name
+                target.parent.mkdir(exist_ok=True)
+                if exported.resolve() != target.resolve():
+                    shutil.move(str(exported), str(target))
+
+                def done():
+                    self.lbl_ex_status.config(text=f"Готово: {target}")
+                    self.btn_export.config(state="normal")
+                    self.controller.reload_detector()
+
+                self.root.after(0, done)
+            except Exception as exc:
+                self.root.after(
+                    0,
+                    lambda: (
+                        messagebox.showerror("Ошибка экспорта", str(exc)),
+                        self.lbl_ex_status.config(text="Ошибка экспорта"),
+                        self.btn_export.config(state="normal"),
+                    ),
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ---------------- Обновление UI ----------------
     def _poll_status(self):

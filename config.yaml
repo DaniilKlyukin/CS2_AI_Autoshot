@@ -14,8 +14,8 @@ autoshot:
   hitbox_shrink_x: 0.12
   hitbox_shrink_y: 0.04
   min_width_for_shrink: 18
-  aim_zone: "torso"
-  stop_on_move: false
+  aim_zone: torso
+  stop_on_move: true
   confirm_frames: 2
   default_enemy_class: 0
   sounds_dir: assets/sounds
@@ -23,7 +23,7 @@ recorder:
   output_dir: dataset/raw_session
   mode: ct
   interval_sec: 0.5
-  image_format: "jpg"
+  image_format: jpg
   image_quality: 92
 hotkeys:
   screenshot: f1
@@ -38,12 +38,13 @@ hotkeys:
   toggle_radar: f10
 ui:
   hud_visible: true
-  hud_x: 257
-  hud_y: 123
+  hud_x: 39
+  hud_y: 62
   hud_opacity: 0.85
   x_anylabeling_path: ''
 sound_radar:
   enabled: true
+  shape_mode: auto
   size: 200
   sectors: 8
   sensitivity: 2.5
@@ -52,9 +53,8 @@ sound_radar:
   opacity: 0.85
   ignore_own_shots: true
   own_shot_mute_ms: 250
-  x: 20
-  y: 260
-  shape_mode: auto
+  x: 47
+  y: 372
 train:
   data_yaml: dataset/data.yaml
   base_model: yolo26s.pt
