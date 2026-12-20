@@ -23,6 +23,8 @@ recorder:
   output_dir: dataset/raw_session
   mode: ct
   interval_sec: 0.5
+  image_format: "jpg"
+  image_quality: 92
 hotkeys:
   screenshot: f1
   toggle_autoshot: f2

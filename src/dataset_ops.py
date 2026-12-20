@@ -8,7 +8,7 @@ import yaml
 from ultralytics import YOLO
 
 
-IMAGE_EXTS = {".png", ".jpg", ".jpeg"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 def run_autolabel(

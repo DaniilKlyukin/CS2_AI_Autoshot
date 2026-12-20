@@ -22,6 +22,21 @@ RECORD_MODES = {
 }
 
 
+def _save_image_compact(img, stem_path: Path, fmt: str = "jpg", quality: int = 92) -> Path:
+    fmt = fmt.lower().lstrip(".")
+    q = max(50, min(98, int(quality)))
+    if fmt in ("jpg", "jpeg"):
+        out_path = stem_path.with_suffix(".jpg")
+        img.save(out_path, format="JPEG", quality=q, optimize=True)
+    elif fmt == "webp":
+        out_path = stem_path.with_suffix(".webp")
+        img.save(out_path, format="WEBP", quality=q, method=4)
+    else:
+        out_path = stem_path.with_suffix(".png")
+        img.save(out_path, format="PNG", compress_level=6)
+    return out_path
+
+
 @dataclass
 class EngineStatus:
     auto_check: bool
@@ -219,8 +234,18 @@ class AutoshotController:
         self.sounds.play("shot")
         img = self.capture.grab_pil_rgb()
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-        out_path = self.raw_captures_dir / f"crop_{ts}.png"
-        img.save(out_path)
+        with self._lock:
+            rec_mode = self.record_mode
+        folder = self.record_base_dir / RECORD_MODES[rec_mode]
+        stem = folder / f"{rec_mode}_{ts}"
+        _save_image_compact(
+            img,
+            stem,
+            fmt=self.cfg.recorder.image_format,
+            quality=self.cfg.recorder.image_quality,
+        )
+        with self._lock:
+            self.recorded_count += 1
 
     def _safe_pressed(self, hotkey: str) -> bool:
         if not hotkey or self.is_binding_hotkey:
@@ -283,6 +308,8 @@ class AutoshotController:
         record_time_last = 0.0
         debug_window_open = False
         hit_streak = 0
+        shot_key_was_down = False
+        shot_last_time = 0.0
 
         try:
             while self._running:
@@ -292,11 +319,15 @@ class AutoshotController:
                 can_press_key = (now - key_time_last) >= self.cfg.autoshot.key_press_delay
                 can_shoot = (now - shoot_time_last) >= self.cfg.autoshot.shoot_cooldown
 
+                # 1 нажатие = ровно 1 снимок (не спамит, если удерживать кнопку)
+                shot_key_down = self._safe_pressed(hk.screenshot)
+                if shot_key_down and not shot_key_was_down and (now - shot_last_time) >= 0.10:
+                    shot_last_time = now
+                    self.take_manual_screenshot()
+                shot_key_was_down = shot_key_down
+
                 if can_press_key:
-                    if self._safe_pressed(hk.screenshot):
-                        key_time_last = now
-                        self.take_manual_screenshot()
-                    elif self._safe_pressed(hk.toggle_autoshot):
+                    if self._safe_pressed(hk.toggle_autoshot):
                         key_time_last = now
                         self.toggle_autoshot()
                     elif self._safe_pressed(hk.switch_enemy):
@@ -336,7 +367,12 @@ class AutoshotController:
                     img = self.capture.grab_pil_rgb()
                     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
                     folder = self.record_base_dir / RECORD_MODES[rec_mode]
-                    img.save(folder / f"{rec_mode}_{ts}.png")
+                    _save_image_compact(
+                        img,
+                        folder / f"{rec_mode}_{ts}",
+                        fmt=self.cfg.recorder.image_format,
+                        quality=self.cfg.recorder.image_quality,
+                    )
                     with self._lock:
                         self.recorded_count += 1
 

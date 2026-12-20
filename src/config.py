@@ -39,6 +39,8 @@ class RecorderConfig:
     output_dir: str = "dataset/raw_session"
     mode: str = "ct"
     interval_sec: float = 0.5
+    image_format: str = "jpg"
+    image_quality: int = 92
 
 
 @dataclass

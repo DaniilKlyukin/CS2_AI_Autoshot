@@ -127,9 +127,9 @@ class HudOverlay:
 
         folder_name = RECORD_MODES.get(status.record_mode, status.record_mode)
         if status.recording:
-            self.lbl_rec.config(text=f"ЗАПИСЬ: REC ({folder_name}) [{status.recorded_count}]", fg="#ffd740")
+            self.lbl_rec.config(text=f"СНИМКИ: AUTO-REC ({folder_name}) [{status.recorded_count}]", fg="#ffd740")
         else:
-            self.lbl_rec.config(text=f"ЗАПИСЬ: PAUSE ({folder_name}) [{status.recorded_count}]", fg="#78828c")
+            self.lbl_rec.config(text=f"СНИМКИ: {folder_name} [{status.recorded_count}]", fg="#b0bec5")
 
         self.lbl_dbg.config(
             text=f"РАМКИ ИИ: {'ON' if status.show_boxes else 'OFF'}",
@@ -144,9 +144,9 @@ class HudOverlay:
         keys_text = (
             f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{hotkeys.switch_enemy.upper()}] Цель\n"
             f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.toggle_debug.upper()}] Рамки\n"
-            f"[{hotkeys.toggle_record.upper()}] Запись [{hotkeys.switch_record_mode.upper()}] Папка\n"
-               f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню\n"
-               f"[{hotkeys.toggle_radar.upper()}] Радар"
+            f"[{hotkeys.screenshot.upper()}] Снимок [{hotkeys.switch_record_mode.upper()}] Папка\n"
+            f"[{hotkeys.toggle_record.upper()}] АвтоЗап [{hotkeys.toggle_radar.upper()}] Радар\n"
+            f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню"
         )
         self.lbl_keys.config(text=keys_text)
 
@@ -303,6 +303,14 @@ class AutoshotAppUI:
         self.cfg.autoshot.stop_on_move = bool(self.var_stop_move.get())
         self.cfg.autoshot.confirm_frames = int(self.var_confirm.get())
 
+    def _apply_rec_cfg(self):
+        self.cfg.recorder.image_format = self.var_img_fmt.get()
+        try:
+            q = int(self.var_img_q.get())
+            self.cfg.recorder.image_quality = max(70, min(98, q))
+        except Exception:
+            pass
+
     def _reload_model(self):
         ok = self.controller.reload_detector()
         if ok:
@@ -313,19 +321,40 @@ class AutoshotAppUI:
     # ---------------- Вкладка 2: Сбор и разметка ----------------
     def _build_tab_data(self, parent):
         # 1. Запись кадров
-        rec_frame = ttk.LabelFrame(parent, text="1. Сбор кадров во время игры с ботами", padding=10)
+        rec_frame = ttk.LabelFrame(parent, text="1. Сбор кадров (1 нажатие F1 = 1 снимок в выбранную папку)", padding=10)
         rec_frame.pack(fill="x", pady=(0, 8))
 
         r_row1 = ttk.Frame(rec_frame)
-        r_row1.pack(fill="x")
-        self.btn_rec = ttk.Button(r_row1, text="Начать запись", command=self.controller.toggle_recording)
+        r_row1.pack(fill="x", pady=(0, 6))
+        ttk.Button(r_row1, text="Снимок сейчас", command=self.controller.take_manual_screenshot).pack(side="left", padx=(0, 6))
+        self.btn_rec = ttk.Button(r_row1, text="Автозапись (F8)", command=self.controller.toggle_recording)
         self.btn_rec.pack(side="left", padx=(0, 6))
-        self.btn_rec_mode = ttk.Button(r_row1, text="Режим: ct_only", command=self.controller.switch_record_mode)
+        self.btn_rec_mode = ttk.Button(r_row1, text="Папка: ct_only", command=self.controller.switch_record_mode)
         self.btn_rec_mode.pack(side="left", padx=(0, 6))
-        ttk.Button(r_row1, text="Открыть папку raw_session", command=self._open_raw_session).pack(side="left")
+        ttk.Button(r_row1, text="Открыть raw_session", command=self._open_raw_session).pack(side="left")
 
-        self.lbl_rec_info = ttk.Label(rec_frame, text="Записано за сессию: 0 кадров")
-        self.lbl_rec_info.pack(anchor="w", pady=(6, 0))
+        r_row2 = ttk.Frame(rec_frame)
+        r_row2.pack(fill="x", pady=(0, 4))
+        ttk.Label(r_row2, text="Формат:").pack(side="left")
+        self.var_img_fmt = tk.StringVar(value=self.cfg.recorder.image_format)
+        cb_fmt = ttk.Combobox(
+            r_row2, textvariable=self.var_img_fmt,
+            values=["jpg", "webp", "png"], state="readonly", width=7,
+        )
+        cb_fmt.pack(side="left", padx=(4, 12))
+        cb_fmt.bind("<<ComboboxSelected>>", lambda _e: self._apply_rec_cfg())
+
+        ttk.Label(r_row2, text="Качество (jpg/webp):").pack(side="left")
+        self.var_img_q = tk.IntVar(value=self.cfg.recorder.image_quality)
+        sp_q = ttk.Spinbox(
+            r_row2, textvariable=self.var_img_q,
+            from_=70, to=98, width=5, command=self._apply_rec_cfg,
+        )
+        sp_q.pack(side="left", padx=4)
+        sp_q.bind("<FocusOut>", lambda _e: self._apply_rec_cfg())
+
+        self.lbl_rec_info = ttk.Label(rec_frame, text="Сохранено за сессию: 0 кадров")
+        self.lbl_rec_info.pack(anchor="w", pady=(2, 0))
 
         # 2. Авторазметка
         auto_frame = ttk.LabelFrame(parent, text="2. Авторазметка кадров (Pseudo-Labeling)", padding=10)
@@ -645,8 +674,8 @@ class AutoshotAppUI:
         self.btn_hud.config(text=f"HUD: {'ON' if st.hud_visible else 'OFF'}")
 
         folder_name = RECORD_MODES.get(st.record_mode, st.record_mode)
-        self.btn_rec.config(text="Пауза записи" if st.recording else "Начать запись")
-        self.btn_rec_mode.config(text=f"Режим: {folder_name}")
+        self.btn_rec.config(text="Стоп автозаписи" if st.recording else "Автозапись (F8)")
+        self.btn_rec_mode.config(text=f"Папка: {folder_name}")
         self.lbl_rec_info.config(text=f"Записано за сессию: {st.recorded_count} кадров")
 
         self.hud.sync(st, self.cfg.hotkeys)
