@@ -1,6 +1,5 @@
-import threading
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 import cv2
 import numpy as np
 from PIL import Image

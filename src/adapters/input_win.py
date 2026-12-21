@@ -1,10 +1,8 @@
 import ctypes
-from typing import Optional
 
 import keyboard
 import mouse
 
-from src.domain.models import EngineStatus
 from src.domain.ports import InputPort
 
 

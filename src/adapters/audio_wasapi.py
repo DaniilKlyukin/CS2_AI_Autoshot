@@ -140,7 +140,10 @@ class WasapiLoopbackAdapter(AudioLoopbackPort):
                 r_val = ch_rms[1] if self.channels >= 2 else ch_rms[0]
                 self.channel_debug_text = f"L:{ch_rms[0]:.2f} R:{r_val:.2f} (2.0 Stereo)"
 
-            energies, shape, self._last_surround_time = radar_dsp.compute_sector_energies(
+            with self._lock:
+                prev_levels = self.levels.copy()
+
+            new_levels, shape, self._last_surround_time = radar_dsp.compute_sector_energies(
                 samples=samples,
                 channels=self.channels,
                 sample_rate=self.sample_rate,
@@ -151,17 +154,12 @@ class WasapiLoopbackAdapter(AudioLoopbackPort):
                 last_surround_time=self._last_surround_time,
                 now=now,
                 decay=self.cfg.decay,
-                levels=self.levels,
+                levels=prev_levels,
             )
-
-            eff = np.maximum(0.0, energies - self.cfg.noise_floor)
-            instant_levels = np.clip((eff * self.cfg.sensitivity * 4.5) ** 0.52, 0.0, 1.0)
 
             with self._lock:
                 self.effective_shape = shape
-                if len(self.levels) != n_sec:
-                    self.levels = np.zeros(n_sec, dtype=np.float32)
-                self.levels = np.maximum(instant_levels, self.levels * self.cfg.decay)
+                self.levels = new_levels
                 self._last_audio_time = now
         except Exception:
             pass

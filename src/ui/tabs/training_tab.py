@@ -107,8 +107,9 @@ class TrainingTab:
                     self.btn_train_start.config(state="normal"),
                 ))
             except Exception as exc:
-                self.lbl_tr_status.after(0, lambda: (
-                    messagebox.showerror("Ошибка обучения", str(exc)),
+                err = str(exc)
+                self.lbl_tr_status.after(0, lambda err=err: (
+                    messagebox.showerror("Ошибка обучения", err),
                     self.lbl_tr_status.config(text="Ошибка обучения"),
                     self.btn_train_start.config(state="normal"),
                 ))
@@ -134,8 +135,9 @@ class TrainingTab:
                     self.btn_export.config(state="normal"),
                 ))
             except Exception as exc:
-                self.lbl_ex_status.after(0, lambda: (
-                    messagebox.showerror("Ошибка экспорта", str(exc)),
+                err = str(exc)
+                self.lbl_ex_status.after(0, lambda err=err: (
+                    messagebox.showerror("Ошибка экспорта", err),
                     self.lbl_ex_status.config(text="Ошибка экспорта"),
                     self.btn_export.config(state="normal"),
                 ))

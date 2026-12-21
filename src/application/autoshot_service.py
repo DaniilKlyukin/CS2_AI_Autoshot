@@ -60,7 +60,6 @@ class AutoshotService:
         self.radar_visible = cfg.sound_radar.enabled
         self.last_detections: List[Detection] = []
 
-        self.is_binding_hotkey = False
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
@@ -313,7 +312,6 @@ class AutoshotService:
                         debug_window_open = False
                     elif show_dbg and det is None:
                         frame_bgr = self.grabber.grab_bgr()
-                        h, w = frame_bgr.shape[:2]
                         self.debug_view.show_raw(frame_bgr)
                         debug_window_open = True
                     time.sleep(0.005)

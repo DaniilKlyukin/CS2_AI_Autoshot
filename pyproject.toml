@@ -19,11 +19,34 @@ dependencies = [
 ]
 
 [tool.importlinter]
-contracts = [
-    {name = "domain: только stdlib + numpy", contract_type = "freeze", source_module = "src.domain", allowed_modules = ["stdlib", "numpy"]},
-    {name = "ui: без драйверов и адаптеров", contract_type = "forbidden", source_module = "src.ui", forbidden_modules = ["torch", "cv2", "ultralytics", "keyboard", "mouse", "pyaudiowpatch", "yt_dlp", "dxcam", "mss", "PIL", "src.adapters"]},
-    {name = "application: без tkinter", contract_type = "forbidden", source_module = "src.application", forbidden_modules = ["tkinter"]},
+root_package = "src"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "domain: без UI, адаптеров и драйверов"
+type = "forbidden"
+source_modules = ["src.domain"]
+forbidden_modules = [
+    "src.ui", "src.adapters", "src.application",
+    "tkinter", "cv2", "torch", "ultralytics",
+    "keyboard", "mouse", "pyaudiowpatch", "yt_dlp", "dxcam", "mss", "PIL", "yaml",
 ]
+
+[[tool.importlinter.contracts]]
+name = "ui: без драйверов и адаптеров"
+type = "forbidden"
+source_modules = ["src.ui"]
+allow_indirect_imports = true
+forbidden_modules = [
+    "torch", "cv2", "ultralytics", "keyboard", "mouse",
+    "pyaudiowpatch", "yt_dlp", "dxcam", "mss", "PIL", "src.adapters",
+]
+
+[[tool.importlinter.contracts]]
+name = "application: без tkinter"
+type = "forbidden"
+source_modules = ["src.application"]
+forbidden_modules = ["tkinter"]
 
 [tool.mypy]
 python_version = "3.13"

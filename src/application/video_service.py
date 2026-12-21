@@ -5,7 +5,6 @@ from typing import Callable, Optional, Tuple
 import cv2
 import numpy as np
 import torch
-from PIL import Image
 
 from src.adapters.media_store import download_video, crop_center_square, save_compact_bgr
 

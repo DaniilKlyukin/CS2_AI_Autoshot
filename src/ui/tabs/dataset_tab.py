@@ -145,7 +145,7 @@ class DatasetTab:
                 def on_prog(cur, tot, msg):
                     pct = (cur / max(1, tot)) * 100
                     parent = self.lbl_al_status.master
-                    parent.after(0, lambda: (
+                    parent.after(0, lambda pct=pct, msg=msg: (
                         self.progress_al.configure(value=pct),
                         self.lbl_al_status.configure(text=msg),
                     ))
@@ -159,8 +159,9 @@ class DatasetTab:
                     self.btn_run_al.configure(state="normal"),
                 ))
             except Exception as exc:
-                self.lbl_al_status.after(0, lambda: (
-                    messagebox.showerror("Ошибка авторазметки", str(exc)),
+                err = str(exc)
+                self.lbl_al_status.after(0, lambda err=err: (
+                    messagebox.showerror("Ошибка авторазметки", err),
                     self.lbl_al_status.configure(text="Ошибка"),
                     self.btn_run_al.configure(state="normal"),
                 ))

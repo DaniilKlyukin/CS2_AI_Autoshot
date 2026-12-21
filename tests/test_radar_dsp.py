@@ -86,4 +86,4 @@ def test_71_rear_tone_peaks_back_sector():
     levels, shape, _ = compute_sector_energies(samples, channels=8, sample_rate=sr,
         num_sectors=8, noise_floor=0.001, sensitivity=2.5, shape_mode="circle",
         last_surround_time=0.0, now=1.0, decay=0.84, levels=np.zeros(8, dtype=np.float32))
-    assert int(levels.argmax()) in (4, 5), f"тыловый тон должен пикать в задние секторы, max в секторе {int(levels.argmax())}"
+    assert int(levels.argmax()) == 4, f"тыловый тон должен пикать в сектор 4 (180°), max в секторе {int(levels.argmax())}"

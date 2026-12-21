@@ -146,7 +146,7 @@ class VideoTab:
             try:
                 def on_prog(cur, tot, msg):
                     pct = (cur / max(1, tot)) * 100.0
-                    self.lbl_vid_status.after(0, lambda: (
+                    self.lbl_vid_status.after(0, lambda pct=pct, msg=msg: (
                         self.progress_vid.configure(value=pct),
                         self.lbl_vid_status.configure(text=msg),
                     ))
@@ -180,8 +180,9 @@ class VideoTab:
                     self.progress_vid.configure(value=100 if not stopped else self.progress_vid["value"]),
                 ))
             except Exception as exc:
-                self.lbl_vid_status.after(0, lambda: (
-                    messagebox.showerror("Ошибка обработки видео", str(exc)),
+                err = str(exc)
+                self.lbl_vid_status.after(0, lambda err=err: (
+                    messagebox.showerror("Ошибка обработки видео", err),
                     self.lbl_vid_status.configure(text="Ошибка"),
                     self.btn_vid_start.configure(state="normal"),
                     self.btn_vid_stop.configure(state="disabled"),

@@ -85,7 +85,7 @@ class AutoshotAppWindow:
         self.tab_main = MainTab(tab_main, cfg, autoshot, self._save_config)
         self.tab_data = DatasetTab(tab_data, cfg, autoshot, shell, self._save_config)
         self.tab_video = VideoTab(tab_video, cfg, self._save_config)
-        self.tab_train = TrainingTab(tab_train, cfg, self._make_train_service(), shell, lambda: (autoshot.reload_detector(), None)[-1])
+        self.tab_train = TrainingTab(tab_train, cfg, self._make_train_service(), shell, autoshot.reload_detector)
         self.tab_keys = HotkeysTab(
             tab_keys, cfg.hotkeys, cfg.ui,
             self._make_binder(), input_port,

@@ -45,7 +45,7 @@ def test_head_zone_hit():
 
 
 def test_head_zone_miss_below():
-    detections = [Det(0, 0.9, 300.0, 350.0, 340.0, 450.0)]
+    detections = [Det(0, 0.9, 300.0, 270.0, 340.0, 370.0)]
     assert is_crosshair_on_enemy(detections, 640, 0, cfg(aim_zone="head")) is False
 
 
