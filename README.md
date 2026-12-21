@@ -24,26 +24,77 @@
 ## Структура проекта
 
 ```text
-├── app.py                         # Единственная точка входа (игра + обучение + разметка)
+├── app.py                         # Единственная точка входа (composition root)
 ├── config.yaml                    # Единый конфиг (кроп, пороги, пути, задержка)
 ├── requirements.txt               # Общие зависимости
+├── pyproject.toml                 # Контракты import-linter, настройки mypy / pytest
 │
 ├── src/
 │   ├── __init__.py
-│   ├── config.py                  # Загрузчик config.yaml
-│   ├── capture.py                 # Захват центра экрана (DXCam / MSS)
-│   ├── detector.py                # Детектор (YOLO26s: CUDA / DirectML / CPU)
-│   ├── autoshot.py                # Логика триггера и горячие клавиши
-│   ├── box_overlay.py             # Прозрачные рамки ИИ поверх игры
-│   ├── sound_radar.py             # Звуковой радар (180° / 360° + фильтр выстрелов)
-│   ├── dataset_ops.py             # Авторазметка, сборка train/val, zip для Colab
-│   ├── video_ops.py               # Нарезка видео и YouTube
-│   └── ui.py                      # Главное меню и HUD-оверлей
+│   ├── domain/                    # Чистое ядро (0 импортов UI и железа)
+│   │   ├── models.py              # Датаклассы конфига, Detection, EngineStatus, …
+│   │   ├── ports.py               # Protocols для всех внешних зависимостей
+│   │   ├── targeting.py           # is_crosshair_on_enemy (чистая логика прицела)
+│   │   └── radar_dsp.py           # compute_sector_energies, level_to_color (чистая математика)
+│   │
+│   ├── adapters/                  # Работа с ОС, железом, ML и файлами
+│   │   ├── config_yaml.py         # load_config / save_config
+│   │   ├── capture_screen.py      # Захват центра экрана (DXCam / MSS)
+│   │   ├── detector_yolo.py       # Детектор YOLO26s: только инференс + create_detector
+│   │   ├── debug_window_cv.py     # cv2.imshow / waitKey / destroyAllWindows
+│   │   ├── input_win.py           # keyboard / mouse / ctypes GetAsyncKeyState
+│   │   ├── media_store.py         # save_compact (JPG/WEBP/PNG), ImageStorePort
+│   │   ├── shell_win.py           # os.startfile / subprocess.Popen
+│   │   ├── sound_pygame.py        # SoundBank (Pygame)
+│   │   └── audio_wasapi.py        # pyaudiowpatch loopback + callback
+│   │
+│   ├── application/               # Оркестрация и use cases (без UI и драйверов)
+│   │   ├── autoshot_service.py    # Цикл автовыстрела (через порты + domain.targeting)
+│   │   ├── radar_service.py       # Звуковой радар (через AudioLoopbackPort + domain.radar_dsp)
+│   │   ├── dataset_service.py     # Авторазметка, сборка train/val, zip для Colab
+│   │   ├── video_service.py       # Нарезка кадров из видео / YouTube
+│   │   ├── training_service.py    # Обучение и экспорт модели (из ui.py)
+│   │   └── hotkey_binder.py       # Захват клавиши + проверка дублей (из ui.py)
+│   │
+│   └── ui/                        # Тонкий UI-слой (Tkinter, без драйверов)
+│       ├── __init__.py
+│       ├── app_window.py          # Сборка ttk.Notebook, синхронизация оверлеев
+│       ├── win32_helpers.py       # enable_dpi_awareness + make_clickthrough
+│       ├── widgets.py             # LabeledSlider (целые / 0.01 / 0.001)
+│       ├── overlays/
+│       │   ├── hud_overlay.py     # Прозрачный HUD-статус
+│       │   ├── box_overlay.py     # Рамки ИИ поверх игры
+│       │   └── radar_overlay.py   # Круглый / полукруглый Canvas-радар
+│       └── tabs/
+│           ├── main_tab.py        # «Управление»
+│           ├── dataset_tab.py     # «Сбор и разметка»
+│           ├── video_tab.py       # «Видео»
+│           ├── training_tab.py    # «Обучение»
+│           ├── hotkeys_tab.py     # «Клавиши и HUD»
+│           └── radar_tab.py       # «Радар»
+│
+├── tests/                         # Юнит-тесты domain-слоя (pytest, без CS2 и аудио)
+│   ├── test_targeting.py
+│   └── test_radar_dsp.py
 │
 ├── dataset/                       # Датасет для обучения (data.yaml, images/, labels/)
 ├── models/                        # Обученные веса (best.pt / best.onnx / best.engine)
 └── assets/sounds/                 # Звуковые оповещения
 ```
+
+---
+
+## Горячие клавиши (по умолчанию, настраиваются в UI)
+* **`F1`** — сохранить разовый скриншот в `dataset/raw_captures/`
+* **`F2`** — включить / выключить постоянный режим автовыстрела
+* **`F3`** — переключить цель (`CT` / `T`)
+* **`F4`** — (удерживать) активная проверка и выстрел только пока зажата клавиша
+* **`F5`** — показать / скрыть окно отладки (рамки, прицел, задержка в мс)
+* **`F6`** — показать / скрыть прозрачный HUD-оверлей
+* **`F7`** — показать / скрыть главное окно управления и настройки
+* **`F8`** — старт / пауза записи кадров для датасета
+* **`F9`** — переключить папку записи (`ct_only` / `t_only` / `mixed`)
+* **`F10`** — включить / выключить звуковой радар 180° / 360°
 
 ---
 
@@ -94,23 +145,8 @@ pip install -r requirements.txt
 python app.py
 ```
 
-### Горячие клавиши (по умолчанию, настраиваются в UI)
-* **`F1`** — сохранить разовый скриншот в `dataset/raw_captures/`
-* **`F2`** — включить / выключить постоянный режим автовыстрела
-* **`F3`** — переключить цель (`CT` / `T`)
-* **`F4`** — (удерживать) активная проверка и выстрел только пока зажата клавиша
-* **`F5`** — показать / скрыть окно отладки (рамки, прицел, задержка в мс)
-* **`F6`** — показать / скрыть прозрачный HUD-оверлей
-* **`F7`** — показать / скрыть главное окно управления и настройки
-* **`F8`** — старт / пауза записи кадров для датасета
-* **`F9`** — переключить папку записи (`ct_only` / `t_only` / `mixed`)
-
----
-
 ## Как работает алгоритм (v2)
 1. Захват центрального квадрата экрана (`640×640` на 1440p или пропорционально высоте на других мониторах).
 2. Детекция игроков нейросетью **YOLO26s** (`imgsz=640`).
 3. Проверка попадания центра экрана (прицела) в рамку выбранного класса врага (с небольшим настраиваемым отступом по краям для ближних/средних целей).
 4. При совпадении и готовности `shoot_cooldown` выполняется клик мышью.
-
-```

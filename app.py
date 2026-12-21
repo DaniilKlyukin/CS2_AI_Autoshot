@@ -1,8 +1,7 @@
-import ctypes
-
 from src.adapters.audio_wasapi import WasapiLoopbackAdapter
 from src.adapters.capture_screen import ScreenCapture
-from src.adapters.config_yaml import load_config, save_configfrom src.adapters.debug_window_cv import CvDebugWindow
+from src.adapters.config_yaml import load_config, save_config
+from src.adapters.debug_window_cv import CvDebugWindow
 from src.adapters.detector_yolo import create_yolo_detector
 from src.adapters.input_win import WinInputAdapter
 from src.adapters.media_store import MediaStore
@@ -62,9 +61,7 @@ def build_app():
         autoshot=autoshot,
         radar=radar,
         input_port=input_port,
-        sound_port=sound_port,
         debug_view=debug_view,
-        image_store=image_store,
         shell=shell,
         grabber=grabber,
         audio_port=audio_port,

@@ -1,5 +1,6 @@
 import threading
 from pathlib import Path
+from typing import Callable
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from tkinter import ttk
@@ -8,9 +9,11 @@ from src.application.training_service import TrainingService
 
 
 class TrainingTab:
-    def __init__(self, parent, cfg, train_service: TrainingService):
+    def __init__(self, parent, cfg, train_service: TrainingService, shell, on_model_ready: Callable[[], None]):
         self.cfg = cfg
         self.train_service = train_service
+        self.shell = shell
+        self.on_model_ready = on_model_ready
 
         dev_text = self.train_service.cuda_device_text
         dev_color = "#008000" if self.train_service.cuda_available else "#b26a00"
@@ -70,7 +73,7 @@ class TrainingTab:
         self.lbl_ex_status.pack(anchor="w", pady=(4, 0))
 
     def _start_train(self):
-        if not torch.cuda.is_available():
+        if not self.train_service.cuda_available:
             ok = messagebox.askyesno(
                 "Нет NVIDIA CUDA",
                 "На CPU обучение YOLO26s займёт несколько часов.\n"
@@ -98,6 +101,7 @@ class TrainingTab:
         def worker():
             try:
                 target = self.train_service.train(epochs=epochs, batch=batch, base_model=base_model, data_yaml=data_yaml)
+                self.on_model_ready()
                 self.lbl_tr_status.after(0, lambda: (
                     self.lbl_tr_status.config(text="Готово! Лучшие веса скопированы в models/best.pt" if target else "Обучение завершено, веса не найдены"),
                     self.btn_train_start.config(state="normal"),
@@ -124,6 +128,7 @@ class TrainingTab:
         def worker():
             try:
                 target = self.train_service.export(weights=weights, fmt=fmt)
+                self.on_model_ready()
                 self.lbl_ex_status.after(0, lambda: (
                     self.lbl_ex_status.config(text=f"Готово: {target}"),
                     self.btn_export.config(state="normal"),
@@ -144,10 +149,9 @@ class TrainingTab:
 
     def _pack_for_colab(self):
         from src.application.dataset_service import pack_dataset_zip
-        import os
         try:
             zip_path = pack_dataset_zip("dataset", "dataset.zip")
             messagebox.showinfo("Готово", f"Архив создан:\n{zip_path}\n\nЗагрузите его на Google Диск и обучите в Colab!")
-            os.startfile(str(Path(zip_path).parent))
+            self.shell.open_folder(str(Path(zip_path).parent))
         except Exception as exc:
             messagebox.showerror("Ошибка архивации", str(exc))

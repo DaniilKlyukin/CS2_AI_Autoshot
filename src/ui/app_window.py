@@ -8,10 +8,8 @@ from src.domain.models import AppConfig
 from src.domain.ports import (
     AudioLoopbackPort,
     DebugViewPort,
-    ImageStorePort,
     InputPort,
     ScreenGrabberPort,
-    SoundPort,
     ShellPort,
 )
 from src.ui.overlays.box_overlay import BoxOverlay
@@ -23,8 +21,6 @@ from src.ui.tabs.main_tab import MainTab
 from src.ui.tabs.radar_tab import RadarTab
 from src.ui.tabs.training_tab import TrainingTab
 from src.ui.tabs.video_tab import VideoTab
-from src.ui.widgets import LabeledSlider
-from src.ui.win32_helpers import enable_dpi_awareness
 
 
 class AutoshotAppWindow:
@@ -36,23 +32,18 @@ class AutoshotAppWindow:
         autoshot: AutoshotService,
         radar: RadarService,
         input_port: InputPort,
-        sound_port: SoundPort,
         debug_view: DebugViewPort,
-        image_store: ImageStorePort,
         shell: ShellPort,
         grabber: ScreenGrabberPort,
         audio_port: AudioLoopbackPort,
     ):
-        enable_dpi_awareness()
         self.cfg = cfg
         self.config_path = config_path
         self.save_config = save_config
         self.autoshot = autoshot
         self.radar = radar
         self.input_port = input_port
-        self.sound_port = sound_port
         self.debug_view = debug_view
-        self.image_store = image_store
         self.shell = shell
         self.grabber = grabber
         self.audio_port = audio_port
@@ -94,11 +85,11 @@ class AutoshotAppWindow:
         self.tab_main = MainTab(tab_main, cfg, autoshot, self._save_config)
         self.tab_data = DatasetTab(tab_data, cfg, autoshot, shell, self._save_config)
         self.tab_video = VideoTab(tab_video, cfg, self._save_config)
-        self.tab_train = TrainingTab(tab_train, cfg, self._make_train_service())
+        self.tab_train = TrainingTab(tab_train, cfg, self._make_train_service(), shell, lambda: (autoshot.reload_detector(), None)[-1])
         self.tab_keys = HotkeysTab(
             tab_keys, cfg.hotkeys, cfg.ui,
             self._make_binder(), input_port,
-            self._reset_hotkeys, self._save_config,
+            self._reset_hotkeys, self._on_hotkeys_changed, self._save_config,
         )
         self.tab_radar = RadarTab(tab_radar, cfg.sound_radar, radar, autoshot.toggle_radar, self.radar_overlay, self._save_config)
 
@@ -112,6 +103,9 @@ class AutoshotAppWindow:
 
     def _save_config(self):
         self.save_config()
+
+    def _on_hotkeys_changed(self, new_hk):
+        self.cfg.hotkeys = new_hk
 
     def _reset_hotkeys(self):
         self.tab_keys._reset()
@@ -156,7 +150,7 @@ class AutoshotAppWindow:
         self.radar.stop()
         self.cfg.sound_radar.enabled = self.autoshot.get_status().radar_visible
         self.cfg.ui.hud_visible = self.autoshot.get_status().hud_visible
-        save_config(self.cfg, self.config_path)
+        self.save_config()
         self.debug_view.close()
         self.root.destroy()
 

@@ -89,8 +89,6 @@ class RadarTab:
         sr.ignore_own_shots = bool(self.var_radar_mute_own.get())
         sr.own_shot_mute_ms = int(self.var_radar_mute_ms.get())
         self.overlay.set_opacity(sr.opacity)
-        shape = sr.shape_mode if sr.shape_mode in ("circle", "semicircle") else ("semicircle" if sr.shape_mode == "semicircle" else "circle")
-        self.overlay.rebuild_geometry(shape)
 
     def _save(self):
         self.on_save_config()

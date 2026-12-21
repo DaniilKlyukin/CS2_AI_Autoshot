@@ -22,12 +22,13 @@ class HotkeysTab:
         ("toggle_radar", "Вкл/Выкл звуковой радар"),
     ]
 
-    def __init__(self, parent, cfg: HotkeysConfig, ui_cfg, binder, input_port, on_reset, on_save_config):
+    def __init__(self, parent, cfg: HotkeysConfig, ui_cfg, binder, input_port, on_reset, on_hotkeys_changed, on_save_config):
         self.cfg = cfg
         self.ui_cfg = ui_cfg
         self.binder = binder
         self.input_port = input_port
         self.on_reset = on_reset
+        self.on_hotkeys_changed = on_hotkeys_changed
         self.on_save_config = on_save_config
 
         hk_frame = ttk.LabelFrame(parent, text="Назначение горячих клавиш (ESC — отмена)", padding=10)
@@ -78,11 +79,13 @@ class HotkeysTab:
             btn.config(text=getattr(self.cfg, field_name).upper())
             return
         self.cfg = new_cfg
+        self.on_hotkeys_changed(new_cfg)
         btn.config(text=key_name.upper())
 
     def _reset(self):
         defaults = HotkeysConfig()
         self.cfg = defaults
+        self.on_hotkeys_changed(defaults)
         for field_name, _ in self.HOTKEY_LABELS:
             val = getattr(defaults, field_name)
             self.hotkey_buttons[field_name].config(text=val.upper())

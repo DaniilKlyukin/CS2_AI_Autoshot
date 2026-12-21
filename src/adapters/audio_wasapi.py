@@ -125,6 +125,21 @@ class WasapiLoopbackAdapter(AudioLoopbackPort):
             samples = raw.reshape(-1, self.channels)
 
             n_sec = max(4, int(self.cfg.sectors))
+            ch_rms = np.sqrt(np.mean(samples ** 2, axis=0))
+            if self.channels >= 8:
+                self.channel_debug_text = (
+                    f"FL:{ch_rms[0]:.2f} FR:{ch_rms[1]:.2f} FC:{ch_rms[2]:.2f} | "
+                    f"BL:{ch_rms[4]:.2f} BR:{ch_rms[5]:.2f} SL:{ch_rms[6]:.2f} SR:{ch_rms[7]:.2f}"
+                )
+            elif self.channels >= 6:
+                self.channel_debug_text = (
+                    f"FL:{ch_rms[0]:.2f} FR:{ch_rms[1]:.2f} FC:{ch_rms[2]:.2f} | "
+                    f"BL:{ch_rms[4]:.2f} BR:{ch_rms[5]:.2f}"
+                )
+            else:
+                r_val = ch_rms[1] if self.channels >= 2 else ch_rms[0]
+                self.channel_debug_text = f"L:{ch_rms[0]:.2f} R:{r_val:.2f} (2.0 Stereo)"
+
             energies, shape, self._last_surround_time = radar_dsp.compute_sector_energies(
                 samples=samples,
                 channels=self.channels,
@@ -135,9 +150,6 @@ class WasapiLoopbackAdapter(AudioLoopbackPort):
                 shape_mode=self.cfg.shape_mode,
                 last_surround_time=self._last_surround_time,
                 now=now,
-                last_lmb_time=self._last_lmb_time,
-                own_shot_mute_ms=float(self.cfg.own_shot_mute_ms),
-                ignore_own_shots=self.cfg.ignore_own_shots,
                 decay=self.cfg.decay,
                 levels=self.levels,
             )
