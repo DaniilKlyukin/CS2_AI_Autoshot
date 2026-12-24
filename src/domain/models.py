@@ -39,7 +39,9 @@ class AutoshotConfig:
 class RecorderConfig:
     output_dir: str = "dataset/raw_session"
     mode: str = "ct"
-    interval_sec: float = 0.5
+    interval_sec: float = 1.0
+    smart_only_detected: bool = True
+    save_labels_on_record: bool = True
     image_format: str = "jpg"
     image_quality: int = 92
 
@@ -124,6 +126,7 @@ class EngineStatus:
     radar_visible: bool
     aim_zone: str
     stop_on_move: bool
+    trigger_held: bool = False
 
 
 @dataclass

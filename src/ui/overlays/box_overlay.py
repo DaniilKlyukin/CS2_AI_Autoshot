@@ -70,7 +70,7 @@ class BoxOverlay:
             return
 
         for cls_id, conf, x1, y1, x2, y2 in detections:
-            is_target = cls_id == enemy_class
+            is_target = (enemy_class == -1) or (cls_id == enemy_class)
             color = "#00b0ff" if cls_id == 0 else "#ff3d3d"
             cls_name = "CT" if cls_id == 0 else "T"
 

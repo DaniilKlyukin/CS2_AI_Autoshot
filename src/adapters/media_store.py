@@ -41,6 +41,7 @@ def download_video(
     url: str,
     download_dir: Path,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
+    proxy: str = "",
 ) -> Path:
     try:
         import yt_dlp
@@ -49,7 +50,7 @@ def download_video(
 
     download_dir.mkdir(parents=True, exist_ok=True)
     if on_progress:
-        on_progress(0, 100, "Подключение к видео и скачивание...")
+        on_progress(0, 100, "Подключение к видео и скачиванию...")
 
     def hook(d):
         if on_progress and d.get("status") == "downloading":
@@ -59,21 +60,63 @@ def download_video(
                 pct = int(done / total * 100)
                 on_progress(pct, 100, f"Скачивание видео: {pct}%")
 
+    # Ищем cookies.txt в корне проекта, в Загрузках и т.д.
+    cookies_candidates = [
+        Path("E:/Other/CS2_Autoshot/cookies.txt"),
+        Path("cookies.txt"),
+        Path.home() / "Downloads" / "cookies.txt",
+        Path.home() / "Downloads" / "youtube.com_cookies.txt",
+    ]
+    cookie_file = next((str(p) for p in cookies_candidates if p.exists() and p.stat().st_size > 100), None)
+    if not cookie_file:
+        raise RuntimeError(
+            "Файл cookies.txt не найден!\n"
+            "Сохраните его в E:\\Other\\CS2_Autoshot\\cookies.txt (размер > 0 КБ).\n"
+            "Куки нужно экспортировать через окно Инкогнито браузера."
+        )
+
     ydl_opts = {
-        "format": (
-            "bestvideo[height<=1440][ext=mp4][vcodec^=avc]/"
-            "bestvideo[height<=1440][ext=mp4]/"
-            "best[height<=1440][ext=mp4]/best"
-        ),
+        "format": "bestvideo[height=1440]/bestvideo[height=1080]/bestvideo[height>=720]/bestvideo",
         "outtmpl": str(download_dir / "yt_%(id)s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
         "progress_hooks": [hook],
+        "cookiefile": cookie_file,
+        "format_sort": ["res:1440", "fps:60", "res:1080"],
+        # --- Защита от обрывов соединения YouTube ---
+        "retries": 100,                     # 100 попыток при обрыве загрузки файла
+        "fragment_retries": 100,            # 100 попыток при обрыве отдельного чанка
+        "file_access_retries": 20,
+        "continuedl": True,                # докачивать недокачанный .part файл с места обрыва
+        "concurrent_fragment_downloads": 1, # 1 поток исключает блокировку файла [WinError 32] при переименовании
+        "socket_timeout": 30,              # таймаут ожидания ответа (сек)
+        "http_chunk_size": 10485760,       # качать кусками по 10 МБ, чтобы проще докачивать при сбое
+        "sleep_interval": 1,               # пауза 1 сек между ретраями (мягче для сервера)
+        "max_sleep_interval": 5,
     }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        return Path(ydl.prepare_filename(info))
+    if proxy.strip().lower() == "none":
+        ydl_opts["proxy"] = ""
+    elif proxy.strip():
+        ydl_opts["proxy"] = proxy.strip()
+    last_exc = None
+    # Очищаем зависшие .part файлы один раз перед стартом, чтобы не ловить HTTP 416
+    # (внутри цикла ретраев НЕ чистим, чтобы continuedl мог докачивать с 99%)
+    for part_file in download_dir.glob("*.part*"):
+        try:
+            part_file.unlink()
+        except Exception:
+            pass
+    for _attempt in range(10):
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                return Path(ydl.prepare_filename(info))
+        except Exception as exc:
+            last_exc = exc
+            if on_progress:
+                on_progress(0, 100, f"Повтор скачивания ({_attempt + 1}/10)... ошибка: {exc}")
+    raise RuntimeError(f"Не удалось скачать видео после 10 попыток: {last_exc}")
 
 
 def crop_center_square(

@@ -99,7 +99,8 @@ class MainTab:
         self.lbl_ui_status.config(text=f"AutoShot: {'ВКЛ' if st.auto_check else 'ВЫКЛ'} | Кроп: {st.crop_size}x{st.crop_size}")
         self.lbl_ui_model.config(text=f"Модель: {st.model_info} | Задержка: {st.latency_ms:.1f} мс")
         self.btn_auto.config(text=f"AutoShot: {'ON' if st.auto_check else 'OFF'}")
-        self.btn_target.config(text=f"Цель: {'CT' if st.enemy_class == 0 else 'T'}")
+        target_map = {0: "Цель: CT", 1: "Цель: T", -1: "Цель: ВСЕ"}
+        self.btn_target.config(text=target_map.get(st.enemy_class, "Цель: ВСЕ"))
         self.btn_boxes.config(text=f"Рамки ИИ: {'ON' if st.show_boxes else 'OFF'}")
         self.btn_debug.config(text=f"Окно кропа: {'ON' if st.show_predictions else 'OFF'}")
         self.btn_hud.config(text=f"HUD: {'ON' if st.hud_visible else 'OFF'}")

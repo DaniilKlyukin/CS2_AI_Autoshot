@@ -42,6 +42,14 @@ class DatasetTab:
         sp_q.pack(side="left", padx=4)
         sp_q.bind("<FocusOut>", lambda _e: self._apply_rec_cfg())
 
+        self.var_smart_rec = tk.BooleanVar(value=cfg.recorder.smart_only_detected)
+        ttk.Checkbutton(
+            rec_frame,
+            text="Умный сбор (F8): сохранять с .txt только когда ИИ видит >= 1 игрока",
+            variable=self.var_smart_rec,
+            command=self._apply_rec_cfg,
+        ).pack(anchor="w", pady=(2, 2))
+
         self.lbl_rec_info = ttk.Label(rec_frame, text="Сохранено за сессию: 0 кадров")
         self.lbl_rec_info.pack(anchor="w", pady=(2, 0))
 
@@ -104,6 +112,7 @@ class DatasetTab:
             self.cfg.recorder.image_quality = max(70, min(98, q))
         except Exception:
             pass
+        self.cfg.recorder.smart_only_detected = bool(self.var_smart_rec.get())
 
     def _open_raw_session(self):
         path = Path(self.cfg.recorder.output_dir).resolve()
@@ -170,7 +179,8 @@ class DatasetTab:
 
     def _run_prepare_dataset(self):
         base = Path(self.cfg.recorder.output_dir)
-        sources = [str(base / sub) for sub in RECORD_MODES.values()]
+        # Берём ВСЕ подпапки внутри raw_session независимо от их имён
+        sources = [str(p) for p in sorted(base.iterdir()) if p.is_dir()]
         try:
             train_n, val_n, labeled_n, yaml_path = run_prepare_dataset(
                 sources,

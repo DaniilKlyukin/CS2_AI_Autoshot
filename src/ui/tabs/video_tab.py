@@ -20,7 +20,9 @@ class VideoTab:
         r_src.pack(fill="x", pady=(0, 6))
         ttk.Label(r_src, text="URL / файл:", width=11).pack(side="left")
         self.var_vid_src = tk.StringVar(value="")
-        ttk.Entry(r_src, textvariable=self.var_vid_src).pack(side="left", fill="x", expand=True, padx=4)
+        self.ent_vid_src = ttk.Entry(r_src, textvariable=self.var_vid_src)
+        self.ent_vid_src.pack(side="left", fill="x", expand=True, padx=4)
+        self.ent_vid_src.bind("<<Paste>>", self._paste_url)
         ttk.Button(r_src, text="Выбрать файл...", command=self._browse_video_file).pack(side="left")
 
         r_out = ttk.Frame(src_frame)
@@ -31,6 +33,13 @@ class VideoTab:
         ttk.Button(r_out, text="...", width=4, command=self._browse_video_out).pack(side="left")
         ttk.Button(r_out, text="Открыть", command=self._open_video_out).pack(side="left")
 
+        r_px = ttk.Frame(src_frame)
+        r_px.pack(fill="x", pady=(4, 0))
+        ttk.Label(r_px, text="Прокси:", width=11).pack(side="left")
+        self.var_vid_proxy = tk.StringVar(value="")
+        ttk.Entry(r_px, textvariable=self.var_vid_proxy, width=28).pack(side="left", padx=4)
+        ttk.Label(r_px, text="(пусто=авто, 'none'=без системного, или socks5://127.0.0.1:10808)", foreground="#666666").pack(side="left")
+
         opt_frame = ttk.LabelFrame(parent, text="Параметры нарезки кадров", padding=10)
         opt_frame.pack(fill="x", pady=(0, 8))
 
@@ -40,7 +49,7 @@ class VideoTab:
         self.var_vid_interval = tk.StringVar(value="1.0")
         self.var_vid_start = tk.StringVar(value="0")
         self.var_vid_end = tk.StringVar(value="0")
-        self.var_vid_max = tk.StringVar(value="400")
+        self.var_vid_max = tk.StringVar(value="5000")
         self.var_vid_diff = tk.StringVar(value="8.0")
         self.var_vid_conf = tk.StringVar(value="0.28")
 
@@ -57,8 +66,10 @@ class VideoTab:
             ttk.Entry(grid, textvariable=var, width=10).grid(row=row, column=col + 1, sticky="w", pady=3)
 
         self.var_vid_only_players = tk.BooleanVar(value=True)
-        self.var_vid_autolabel = tk.BooleanVar(value=False)
+        self.var_vid_autolabel = tk.BooleanVar(value=True)
         self.var_vid_keep = tk.BooleanVar(value=False)
+        self.var_vid_ffmpeg = tk.BooleanVar(value=True)
+        self.var_vid_keyframes = tk.BooleanVar(value=False)
 
         ttk.Checkbutton(
             opt_frame,
@@ -74,6 +85,16 @@ class VideoTab:
             opt_frame,
             text="Не удалять скачанное с YouTube видео после обработки",
             variable=self.var_vid_keep,
+        ).pack(anchor="w", pady=1)
+        ttk.Checkbutton(
+            opt_frame,
+            text="Использовать FFmpeg (быстрее; если нет — автопереход на OpenCV×4)",
+            variable=self.var_vid_ffmpeg,
+        ).pack(anchor="w", pady=1)
+        ttk.Checkbutton(
+            opt_frame,
+            text="Только ключевые кадры / I-frames (ультрабыстро, игнорирует интервал)",
+            variable=self.var_vid_keyframes,
         ).pack(anchor="w", pady=1)
 
         ttk.Label(
@@ -101,6 +122,19 @@ class VideoTab:
         )
         if chosen:
             self.var_vid_src.set(chosen)
+
+    def _paste_url(self, event=None):
+        try:
+            self.ent_vid_src.clipboard_get()
+        except tk.TclError:
+            return "break"
+        try:
+            text = self.ent_vid_src.clipboard_get()
+        except tk.TclError:
+            text = ""
+        if text:
+            self.var_vid_src.set(text.strip())
+        return "break"
 
     def _browse_video_out(self):
         chosen = filedialog.askdirectory(initialdir=str(Path("dataset").resolve()))
@@ -168,6 +202,9 @@ class VideoTab:
                     fmt=self.cfg.recorder.image_format,
                     quality=self.cfg.recorder.image_quality,
                     keep_video=bool(self.var_vid_keep.get()),
+                    proxy=self.var_vid_proxy.get().strip(),
+                    use_ffmpeg=bool(self.var_vid_ffmpeg.get()),
+                    keyframes_only=bool(self.var_vid_keyframes.get()),
                     stop_event=self._video_stop_event,
                     on_progress=on_prog,
                 )

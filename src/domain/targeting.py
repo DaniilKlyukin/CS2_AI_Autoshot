@@ -11,7 +11,7 @@ def is_crosshair_on_enemy(
     zone = cfg.aim_zone
 
     for cls_id, _conf, x1, y1, x2, y2 in detections:
-        if cls_id != enemy_class:
+        if enemy_class != -1 and cls_id != enemy_class:
             continue
 
         w = x2 - x1

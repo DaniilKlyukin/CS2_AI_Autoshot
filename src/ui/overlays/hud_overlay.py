@@ -89,13 +89,17 @@ class HudOverlay:
 
         if status.auto_check:
             self.lbl_auto.config(text=f"AUTOSHOT: ON ({z_txt}{move_txt})", fg="#00e676")
+        elif status.trigger_held:
+            self.lbl_auto.config(text=f"AUTOSHOT: HOLD ({z_txt}{move_txt})", fg="#ffd740")
         else:
             self.lbl_auto.config(text=f"AUTOSHOT: OFF ({z_txt}{move_txt})", fg="#78828c")
 
         if status.enemy_class == 0:
             self.lbl_target.config(text="ЦЕЛЬ: CT (Спецназ)", fg="#40c4ff")
-        else:
+        elif status.enemy_class == 1:
             self.lbl_target.config(text="ЦЕЛЬ: T (Террористы)", fg="#ff5252")
+        else:
+            self.lbl_target.config(text="ЦЕЛЬ: ВСЕ (FFA / DM)", fg="#ffd740")
 
         folder_name = RECORD_MODES.get(status.record_mode, status.record_mode)
         if status.recording:

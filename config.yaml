@@ -22,7 +22,9 @@ autoshot:
 recorder:
   output_dir: dataset/raw_session
   mode: ct
-  interval_sec: 0.5
+  interval_sec: 1.0
+  smart_only_detected: true
+  save_labels_on_record: true
   image_format: jpg
   image_quality: 92
 hotkeys:
@@ -38,8 +40,8 @@ hotkeys:
   toggle_radar: f10
 ui:
   hud_visible: true
-  hud_x: 39
-  hud_y: 62
+  hud_x: 86
+  hud_y: 211
   hud_opacity: 0.85
   x_anylabeling_path: ''
 sound_radar:
@@ -53,8 +55,8 @@ sound_radar:
   opacity: 0.85
   ignore_own_shots: true
   own_shot_mute_ms: 250
-  x: 47
-  y: 372
+  x: 83
+  y: 521
 train:
   data_yaml: dataset/data.yaml
   base_model: yolo26s.pt

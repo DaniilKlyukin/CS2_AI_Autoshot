@@ -4,6 +4,9 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+import numpy as np
+from PIL import Image
+
 from src.domain.models import Detection, EngineStatus, RECORD_MODES
 from src.domain.ports import (
     DebugViewPort,
@@ -42,6 +45,8 @@ class AutoshotService:
         self.record_base_dir = Path(cfg.recorder.output_dir)
         for sub in RECORD_MODES.values():
             (self.record_base_dir / sub / "images").mkdir(parents=True, exist_ok=True)
+            (self.record_base_dir / sub / "labels").mkdir(parents=True, exist_ok=True)
+            (self.record_base_dir / sub / "classes.txt").write_text("CT\nT\n", encoding="utf-8")
 
         self._detector = None
         self.model_info = "Не загружена"
@@ -97,6 +102,7 @@ class AutoshotService:
                 recording=self.recording,
                 record_mode=self.record_mode,
                 recorded_count=self.recorded_count,
+                trigger_held=self.input_port.is_pressed(self.cfg.hotkeys.hold_trigger),
                 hud_visible=self.hud_visible,
                 panel_visible=self.panel_visible,
                 model_loaded=self._detector is not None,
@@ -115,10 +121,17 @@ class AutoshotService:
         self.sound_port.play("on" if state else "off")
 
     def switch_enemy(self):
+        order = (0, 1, -1)
         with self._lock:
-            self.enemy_class = 1 if self.enemy_class == 0 else 0
+            idx = order.index(self.enemy_class) if self.enemy_class in order else 0
+            self.enemy_class = order[(idx + 1) % len(order)]
             ec = self.enemy_class
-        self.sound_port.play("t" if ec == 1 else "ct")
+        if ec == 0:
+            self.sound_port.play("ct")
+        elif ec == 1:
+            self.sound_port.play("t")
+        else:
+            self.sound_port.play("on")
 
     def toggle_debug(self):
         with self._lock:
@@ -173,6 +186,37 @@ class AutoshotService:
             fmt=self.cfg.recorder.image_format,
             quality=self.cfg.recorder.image_quality,
         )
+        with self._lock:
+            self.recorded_count += 1
+
+    def _save_smart_sample(self, frame_bgr: np.ndarray, detections: List[Detection], rec_mode: str):
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        sub_dir = self.record_base_dir / RECORD_MODES[rec_mode]
+        img_dir = sub_dir / "images"
+        lbl_dir = sub_dir / "labels"
+        img_dir.mkdir(parents=True, exist_ok=True)
+        lbl_dir.mkdir(parents=True, exist_ok=True)
+
+        stem_name = f"{rec_mode}_{ts}"
+        rgb = np.ascontiguousarray(frame_bgr[:, :, ::-1])
+        self.image_store.save_compact(
+            Image.fromarray(rgb),
+            str(img_dir / stem_name),
+            fmt=self.cfg.recorder.image_format,
+            quality=self.cfg.recorder.image_quality,
+        )
+
+        if self.cfg.recorder.save_labels_on_record and detections:
+            s = float(self.grabber.crop_size)
+            lines = []
+            for cls_id, _conf, x1, y1, x2, y2 in detections:
+                xc = min(1.0, max(0.0, ((x1 + x2) / 2.0) / s))
+                yc = min(1.0, max(0.0, ((y1 + y2) / 2.0) / s))
+                bw = min(1.0, max(0.0, (x2 - x1) / s))
+                bh = min(1.0, max(0.0, (y2 - y1) / s))
+                lines.append(f"{int(cls_id)} {xc:.6f} {yc:.6f} {bw:.6f} {bh:.6f}")
+            (lbl_dir / f"{stem_name}.txt").write_text("\n".join(lines), encoding="utf-8")
+
         with self._lock:
             self.recorded_count += 1
 
@@ -253,7 +297,7 @@ class AutoshotService:
                     is_rec = self.recording
                     rec_mode = self.record_mode
 
-                if is_rec and (now - record_time_last) >= self.cfg.recorder.interval_sec:
+                if is_rec and not self.cfg.recorder.smart_only_detected and (now - record_time_last) >= self.cfg.recorder.interval_sec:
                     record_time_last = now
                     img = self.grabber.grab_pil_rgb()
                     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
@@ -268,8 +312,9 @@ class AutoshotService:
                     with self._lock:
                         self.recorded_count += 1
 
+                smart_rec = is_rec and self.cfg.recorder.smart_only_detected and det is not None
                 trigger_active = auto or self.input_port.is_pressed(hk.hold_trigger)
-                need_infer = trigger_active or show_bx or show_dbg
+                need_infer = trigger_active or show_bx or show_dbg or smart_rec
 
                 if need_infer and det is not None:
                     det.conf_threshold = self.cfg.model.conf_threshold
@@ -277,6 +322,10 @@ class AutoshotService:
                     frame_bgr = self.grabber.grab_bgr()
                     detections = det.predict(frame_bgr)
                     lat = (time.perf_counter() - t0) * 1000.0
+
+                    if smart_rec and len(detections) > 0 and (now - record_time_last) >= max(0.5, self.cfg.recorder.interval_sec):
+                        record_time_last = now
+                        self._save_smart_sample(frame_bgr, detections, rec_mode)
 
                     with self._lock:
                         self.latency_ms = lat
