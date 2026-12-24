@@ -10,6 +10,9 @@ try:
 except ImportError:
     ort = None
 
+if ort is not None and not hasattr(ort.InferenceSession, "is_webgpu_graph_capture_enabled"):
+    ort.InferenceSession.is_webgpu_graph_capture_enabled = lambda self: False
+
 from src.domain.models import Detection
 from src.domain.ports import DetectorPort
 

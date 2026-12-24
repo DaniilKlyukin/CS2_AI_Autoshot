@@ -57,7 +57,7 @@ class MainTab:
         cb_zone = ttk.Combobox(zone_row, textvariable=self.var_aim_zone, values=["torso", "head", "full"], state="readonly", width=10)
         cb_zone.pack(side="left", padx=4)
         cb_zone.bind("<<ComboboxSelected>>", lambda _e: self._apply_tuning())
-        ttk.Label(zone_row, text="(torso=Торс+Голова, head=Голова)", foreground="#666666").pack(side="left", padx=4)
+        ttk.Label(zone_row, text="(torso=Торс+Голова, head=Голова, full=Весь бокс)", foreground="#666666").pack(side="left", padx=4)
 
         self.var_stop_move = tk.BooleanVar(value=cfg.autoshot.stop_on_move)
         ttk.Checkbutton(

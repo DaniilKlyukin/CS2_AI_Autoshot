@@ -1,4 +1,4 @@
-path: E:\Other\CS2_Autoshot\.kilo\worktrees\aluminum-order\dataset
+path: E:\Other\CS2_Autoshot\dataset
 train: images/train
 val: images/val
 nc: 2

@@ -18,18 +18,29 @@ class CvDebugWindow(DebugViewPort):
         enemy_cls: int,
         latency_ms: float,
     ) -> None:
-        vis = self._draw_debug(frame_bgr, detections, enemy_cls, latency_ms)
-        cv2.imshow(self.window_name, vis)
-        cv2.waitKey(1)
-        self._is_open = True
+        try:
+            vis = self._draw_debug(frame_bgr, detections, enemy_cls, latency_ms)
+            cv2.imshow(self.window_name, vis)
+            cv2.waitKey(1)
+            self._is_open = True
+        except Exception:
+            self._is_open = False
 
     def show_raw(self, frame_bgr: np.ndarray) -> None:
-        cv2.imshow(self.window_name, frame_bgr)
-        cv2.waitKey(1)
-        self._is_open = True
+        try:
+            cv2.imshow(self.window_name, frame_bgr)
+            cv2.waitKey(1)
+            self._is_open = True
+        except Exception:
+            self._is_open = False
 
     def close(self) -> None:
-        cv2.destroyAllWindows()
+        if not self._is_open:
+            return
+        try:
+            cv2.destroyAllWindows()
+        except Exception:
+            pass
         self._is_open = False
 
     @property

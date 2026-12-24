@@ -26,7 +26,7 @@ class VideoTab:
         r_out = ttk.Frame(src_frame)
         r_out.pack(fill="x")
         ttk.Label(r_out, text="Сохранять в:", width=11).pack(side="left")
-        self.var_vid_out = tk.StringVar(value="dataset/raw_session/mixed")
+        self.var_vid_out = tk.StringVar(value="dataset/raw_session/mixed/images")
         ttk.Entry(r_out, textvariable=self.var_vid_out).pack(side="left", fill="x", expand=True, padx=4)
         ttk.Button(r_out, text="...", width=4, command=self._browse_video_out).pack(side="left")
         ttk.Button(r_out, text="Открыть", command=self._open_video_out).pack(side="left")

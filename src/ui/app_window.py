@@ -146,13 +146,27 @@ class AutoshotAppWindow:
         self.root.after(25, self._poll_status)
 
     def _on_close(self):
-        self.autoshot.stop()
-        self.radar.stop()
-        self.cfg.sound_radar.enabled = self.autoshot.get_status().radar_visible
-        self.cfg.ui.hud_visible = self.autoshot.get_status().hud_visible
-        self.save_config()
-        self.debug_view.close()
-        self.root.destroy()
+        try:
+            self.autoshot.stop()
+            self.radar.stop()
+            self.cfg.sound_radar.enabled = self.autoshot.get_status().radar_visible
+            self.cfg.ui.hud_visible = self.autoshot.get_status().hud_visible
+            self.save_config()
+        except Exception:
+            pass
+        finally:
+            try:
+                self.debug_view.close()
+            except Exception:
+                pass
+            try:
+                self.root.quit()
+            except Exception:
+                pass
+            try:
+                self.root.destroy()
+            except Exception:
+                pass
 
     def run(self):
         self.autoshot.start()

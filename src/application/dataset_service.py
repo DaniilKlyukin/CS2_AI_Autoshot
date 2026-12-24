@@ -36,7 +36,10 @@ def run_autolabel(
         on_progress(0, 1, f"Загрузка модели {weights_path} (device={device})...")
 
     model = YOLO(weights_path)
-    (img_dir / "classes.txt").write_text("CT\nT\n", encoding="utf-8")
+    proj_root = img_dir.parent
+    (proj_root / "classes.txt").write_text("CT\nT\n", encoding="utf-8")
+    labels_dir = proj_root / "labels"
+    labels_dir.mkdir(parents=True, exist_ok=True)
 
     images = sorted(p for p in img_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS)
     total = len(images)
@@ -69,7 +72,7 @@ def run_autolabel(
         if lines:
             non_empty += 1
 
-        img_path.with_suffix(".txt").write_text("\n".join(lines), encoding="utf-8")
+        (labels_dir / f"{img_path.stem}.txt").write_text("\n".join(lines), encoding="utf-8")
 
         if on_progress and (idx % 5 == 0 or idx == total):
             on_progress(idx, total, f"Размечено {idx}/{total} (с игроками: {non_empty})")
@@ -82,7 +85,7 @@ def run_prepare_dataset(
     out_dataset_dir: str = "dataset",
     val_split: float = 0.15,
     clear_existing: bool = True,
-) -> Tuple[int, int, str]:
+) -> Tuple[int, int, int, str]:
     out_dir = Path(out_dataset_dir)
     pairs = []
 
@@ -90,10 +93,19 @@ def run_prepare_dataset(
         src_path = Path(src)
         if not src_path.exists():
             continue
-        for img_path in src_path.iterdir():
+        img_folder = src_path / "images"
+        if not img_folder.exists():
+            img_folder = src_path
+
+        # Если есть папка txt/ (экспорт из X-AnyLabeling), берём разметку строго из неё, иначе из labels/
+        label_folder = (src_path / "txt") if (src_path / "txt").exists() else (src_path / "labels")
+
+        for img_path in img_folder.iterdir():
             if img_path.suffix.lower() not in IMAGE_EXTS:
                 continue
-            txt_path = img_path.with_suffix(".txt")
+            txt_path = label_folder / f"{img_path.stem}.txt"
+            if not txt_path.exists() and not label_folder.exists():
+                txt_path = img_path.with_suffix(".txt")
             pairs.append((img_path, txt_path if txt_path.exists() else None, src_path.name))
 
     if not pairs:
@@ -109,6 +121,7 @@ def run_prepare_dataset(
     random.shuffle(pairs)
     val_count = max(1, int(len(pairs) * val_split))
     train_count = len(pairs) - val_count
+    labeled_count = 0
 
     for split in ("train", "val"):
         (out_dir / "images" / split).mkdir(parents=True, exist_ok=True)
@@ -121,7 +134,10 @@ def run_prepare_dataset(
         shutil.copy2(img_path, out_dir / "images" / split / f"{new_stem}{img_path.suffix}")
         out_label = out_dir / "labels" / split / f"{new_stem}.txt"
         if txt_path is not None:
-            shutil.copy2(txt_path, out_label)
+            content = txt_path.read_text(encoding="utf-8").strip()
+            out_label.write_text(content, encoding="utf-8")
+            if content:
+                labeled_count += 1
         else:
             out_label.write_text("", encoding="utf-8")
 
@@ -136,7 +152,7 @@ def run_prepare_dataset(
     with open(data_yaml_path, "w", encoding="utf-8") as f:
         yaml.dump(data_yaml, f, sort_keys=False, allow_unicode=True)
 
-    return train_count, val_count, str(data_yaml_path)
+    return train_count, val_count, labeled_count, str(data_yaml_path)
 
 
 def pack_dataset_zip(dataset_dir: str = "dataset", out_zip: str = "dataset.zip") -> str:
@@ -144,13 +160,25 @@ def pack_dataset_zip(dataset_dir: str = "dataset", out_zip: str = "dataset.zip")
     if not (base / "data.yaml").exists() or not (base / "images").exists():
         raise FileNotFoundError("Сначала соберите датасет (data.yaml и images/ не найдены).")
 
+    colab_yaml = yaml.safe_dump(
+        {
+            "path": "/content/dataset",
+            "train": "images/train",
+            "val": "images/val",
+            "nc": 2,
+            "names": {0: "CT", 1: "T"},
+        },
+        sort_keys=False,
+        allow_unicode=True,
+    )
+
     zip_path = Path(out_zip).resolve()
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.write(base / "data.yaml", arcname="data.yaml")
+        zf.writestr("data.yaml", colab_yaml)
         for sub in ("images", "labels"):
             sub_dir = base / sub
             if sub_dir.exists():
                 for file_path in sub_dir.rglob("*"):
                     if file_path.is_file():
-                        zf.write(file_path, arcname=str(file_path.relative_to(base)))
+                        zf.write(file_path, arcname=file_path.relative_to(base).as_posix())
     return str(zip_path)

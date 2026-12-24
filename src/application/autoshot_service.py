@@ -41,7 +41,7 @@ class AutoshotService:
 
         self.record_base_dir = Path(cfg.recorder.output_dir)
         for sub in RECORD_MODES.values():
-            (self.record_base_dir / sub).mkdir(parents=True, exist_ok=True)
+            (self.record_base_dir / sub / "images").mkdir(parents=True, exist_ok=True)
 
         self._detector = None
         self.model_info = "Не загружена"
@@ -164,7 +164,8 @@ class AutoshotService:
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
         with self._lock:
             rec_mode = self.record_mode
-        folder = self.record_base_dir / RECORD_MODES[rec_mode]
+        folder = self.record_base_dir / RECORD_MODES[rec_mode] / "images"
+        folder.mkdir(parents=True, exist_ok=True)
         stem = str(folder / f"{rec_mode}_{ts}")
         self.image_store.save_compact(
             img,
@@ -256,7 +257,8 @@ class AutoshotService:
                     record_time_last = now
                     img = self.grabber.grab_pil_rgb()
                     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-                    folder = self.record_base_dir / RECORD_MODES[rec_mode]
+                    folder = self.record_base_dir / RECORD_MODES[rec_mode] / "images"
+                    folder.mkdir(parents=True, exist_ok=True)
                     self.image_store.save_compact(
                         img,
                         str(folder / f"{rec_mode}_{ts}"),

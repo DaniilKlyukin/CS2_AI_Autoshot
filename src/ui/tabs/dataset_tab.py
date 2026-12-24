@@ -51,7 +51,7 @@ class DatasetTab:
         a_row1 = ttk.Frame(auto_frame)
         a_row1.pack(fill="x", pady=2)
         ttk.Label(a_row1, text="Папка:", width=8).pack(side="left")
-        self.var_al_dir = tk.StringVar(value="dataset/raw_session/ct_only")
+        self.var_al_dir = tk.StringVar(value="dataset/raw_session/ct_only/images")
         ttk.Entry(a_row1, textvariable=self.var_al_dir).pack(side="left", fill="x", expand=True, padx=4)
         ttk.Button(a_row1, text="...", width=4, command=self._browse_al_dir).pack(side="left")
 
@@ -172,17 +172,21 @@ class DatasetTab:
         base = Path(self.cfg.recorder.output_dir)
         sources = [str(base / sub) for sub in RECORD_MODES.values()]
         try:
-            train_n, val_n, yaml_path = run_prepare_dataset(
+            train_n, val_n, labeled_n, yaml_path = run_prepare_dataset(
                 sources,
                 out_dataset_dir="dataset",
                 clear_existing=bool(self.var_clear_ds.get()),
             )
+            empty_n = (train_n + val_n) - labeled_n
             messagebox.showinfo(
                 "Датасет собран",
-                f"Успешно!\ntrain: {train_n} картинок\nval: {val_n} картинок\nКонфиг: {yaml_path}",
+                f"Успешно!\ntrain: {train_n} | val: {val_n}\n"
+                f"С рамками: {labeled_n} | пустых: {empty_n}\nКонфиг: {yaml_path}",
             )
         except Exception as exc:
             messagebox.showerror("Ошибка сборки", str(exc))
 
     def sync_record_info(self, count: int):
         self.lbl_rec_info.config(text=f"Записано за сессию: {count} кадров")
+        folder_name = RECORD_MODES.get(self.autoshot.record_mode, self.autoshot.record_mode)
+        self.btn_rec_mode.config(text=f"Папка: {folder_name}")

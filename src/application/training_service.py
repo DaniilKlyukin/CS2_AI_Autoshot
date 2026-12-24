@@ -4,6 +4,14 @@ from pathlib import Path
 import torch
 from ultralytics import YOLO
 
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
+if ort is not None and not hasattr(ort.InferenceSession, "is_webgpu_graph_capture_enabled"):
+    ort.InferenceSession.is_webgpu_graph_capture_enabled = lambda self: False
+
 from src.domain.models import TrainConfig
 
 
