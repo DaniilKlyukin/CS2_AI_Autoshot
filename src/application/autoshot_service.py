@@ -16,7 +16,7 @@ from src.domain.ports import (
     ScreenGrabberPort,
     SoundPort,
 )
-from src.domain.targeting import is_crosshair_on_enemy
+from src.domain.aiming import compute_aim_step
 
 
 class AutoshotService:
@@ -56,6 +56,7 @@ class AutoshotService:
         self.show_predictions = False
         self.show_boxes = False
         self.enemy_class = cfg.autoshot.default_enemy_class
+        self.aim_enabled = getattr(cfg, "aim", None) and cfg.aim.enabled
         self.recording = False
         self.record_mode = cfg.recorder.mode if cfg.recorder.mode in RECORD_MODES else "ct"
         self.recorded_count = 0
@@ -337,6 +338,11 @@ class AutoshotService:
                     elif debug_window_open:
                         self.debug_view.close()
                         debug_window_open = False
+
+                    if self.aim_enabled and getattr(self.cfg, "aim", None) is not None:
+                        step = compute_aim_step(detections, self.grabber.crop_size, enemy_cls, self.cfg.aim)
+                        if step is not None:
+                            self.input_port.move_relative(step[0], step[1])
 
                     if trigger_active:
                         if is_crosshair_on_enemy(detections, self.grabber.crop_size, enemy_cls, self.cfg.autoshot):

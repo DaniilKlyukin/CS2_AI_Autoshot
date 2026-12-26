@@ -36,6 +36,16 @@ class AutoshotConfig:
 
 
 @dataclass
+class AimConfig:
+    enabled: bool = False
+    fov_radius: int = 150
+    smooth: float = 0.25
+    speed_scale: float = 1.0
+    aim_zone: str = "head"
+    auto_fire: bool = True
+
+
+@dataclass
 class RecorderConfig:
     output_dir: str = "dataset/raw_session"
     mode: str = "ct"
@@ -100,6 +110,7 @@ class AppConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     autoshot: AutoshotConfig = field(default_factory=AutoshotConfig)
+    aim: AimConfig = field(default_factory=AimConfig)
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     hotkeys: HotkeysConfig = field(default_factory=HotkeysConfig)
     ui: UiConfig = field(default_factory=UiConfig)

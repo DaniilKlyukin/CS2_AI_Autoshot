@@ -3,6 +3,7 @@ from pathlib import Path
 import yaml
 
 from src.domain.models import (
+    AimConfig,
     AppConfig,
     AutoshotConfig,
     CaptureConfig,
@@ -20,6 +21,8 @@ def _build_cfg(raw: dict) -> AppConfig:
         capture=CaptureConfig(**(raw.get("capture") or {})),
         model=ModelConfig(**(raw.get("model") or {})),
         autoshot=AutoshotConfig(**(raw.get("autoshot") or {})),
+    aim=AimConfig(**(raw.get("aim") or {})),
+
         recorder=RecorderConfig(**(raw.get("recorder") or {})),
         hotkeys=HotkeysConfig(**(raw.get("hotkeys") or {})),
         ui=UiConfig(**(raw.get("ui") or {})),
