@@ -86,6 +86,9 @@ class AssistService:
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
+    def set_tracker_alpha_pos(self, value: float) -> None:
+        self._tracker.alpha_pos = float(value)
+
     def reload_detector(self) -> bool:
         try:
             det = self.detector_factory()
@@ -289,6 +292,7 @@ class AssistService:
         shot_key_was_down = False
         shot_last_time = 0.0
         mouse_snap_prev = None
+        prev_aim_mx, prev_aim_my = 0.0, 0.0
 
         try:
             while self._running:
@@ -396,7 +400,16 @@ class AssistService:
                             vg = self._aim.effective_view_gain()
                             raw_dets = compensate_detections(raw_dets, mx, my, vg)
 
-                    # 1) сглаживаем боксы (устраняет дрожание и мерцание)
+                    dets_for_debug = list(raw_dets)
+
+                    # 1) сдвигаем живые треки на сдвиг камеры между кадрами
+                    vg = self._aim.effective_view_gain()
+                    cam_mx = manual_mx + prev_aim_mx
+                    cam_my = manual_my + prev_aim_my
+                    if cam_mx or cam_my:
+                        self._tracker.compensate_camera(-cam_mx * vg, -cam_my * vg)
+
+                    # 2) сглаживаем боксы (устраняет дрожание и мерцание)
                     tracks = self._tracker.update(raw_dets)
 
                     # 2) сглаженные детекции — во все потребители
@@ -408,7 +421,7 @@ class AssistService:
                         self.last_detections = smooth_dets if show_bx else []
 
                     if show_dbg:
-                        self.debug_view.show(frame_bgr, smooth_dets, enemy_cls, lat)
+                        self.debug_view.show(frame_bgr, dets_for_debug, enemy_cls, lat)
                         debug_window_open = True
                     elif debug_window_open:
                         self.debug_view.close()
@@ -429,6 +442,9 @@ class AssistService:
                         )
                         if step is not None and (step[0] or step[1]):
                             self.input_port.move_relative(step[0], step[1])
+                            prev_aim_mx, prev_aim_my = float(step[0]), float(step[1])
+                        else:
+                            prev_aim_mx, prev_aim_my = 0.0, 0.0
 
                     # 4) автовыстрел — тоже по сглаженным детекциям
                     if trigger_active:

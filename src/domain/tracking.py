@@ -99,6 +99,15 @@ class BoxTracker:
         self._tracks.clear()
         self._next_id = 1
 
+    def compensate_camera(self, dx: float, dy: float) -> None:
+        if dx == 0.0 and dy == 0.0:
+            return
+        for t in self._tracks:
+            t.x1 += dx
+            t.x2 += dx
+            t.y1 += dy
+            t.y2 += dy
+
     def update(self, detections: List[Detection]) -> List[Track]:
         dets = [d for d in detections if d[1] >= self.keep_threshold]
 
@@ -139,11 +148,13 @@ class BoxTracker:
             if ti in used_tracks:
                 continue
             t.lost += 1
-            if t.hits >= 2:
+            if t.hits >= 2 and t.lost <= 2:
                 t.x1 += t.vx
                 t.y1 += t.vy
                 t.x2 += t.vx
                 t.y2 += t.vy
+            t.vx *= 0.5
+            t.vy *= 0.5
             t.age += 1
 
         # 5) Чистим давно потерянные

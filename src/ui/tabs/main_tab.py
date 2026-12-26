@@ -73,6 +73,49 @@ class MainTab:
         self.var_confirm = tk.IntVar(value=cfg.autoshot.confirm_frames)
         LabeledSlider(tune_frame, "Подтверждение (кадров подряд):", self.var_confirm, 1, 4, 1, self._apply_tuning)
 
+        self.var_view_gain = tk.DoubleVar(value=cfg.aim.view_gain)
+        LabeledSlider(tune_frame, "View gain (кадровых px на единицу мыши):", self.var_view_gain, 0.05, 3.0, 0.01, self._apply_tuning)
+
+        self.var_comp_mouse = tk.BooleanVar(value=cfg.aim.compensate_mouse_during_inference)
+        ttk.Checkbutton(
+            tune_frame,
+            text="Компенсация мыши во время инференса",
+            variable=self.var_comp_mouse,
+            command=self._apply_tuning,
+        ).pack(anchor="w", pady=(2, 4))
+
+        self.var_alpha_pos = tk.DoubleVar(value=self.autoshot._tracker.alpha_pos)
+        LabeledSlider(tune_frame, "Плавность трекера (alpha_pos):", self.var_alpha_pos, 0.2, 1.0, 0.05, self._apply_tuning)
+
+        self.var_latency = tk.IntVar(value=cfg.aim.latency_frames)
+        LabeledSlider(tune_frame, "Задержка пайплайна (кадров):", self.var_latency, 0, 2, 1, self._apply_tuning)
+
+        self.var_scan_radius = tk.DoubleVar(value=cfg.aim.scan_radius)
+        LabeledSlider(tune_frame, "Радиус сканирования (px):", self.var_scan_radius, 50.0, 500.0, 10.0, self._apply_tuning)
+
+        self.var_smooth = tk.DoubleVar(value=cfg.aim.smooth)
+        LabeledSlider(tune_frame, "Сглаживание наведения (smooth):", self.var_smooth, 0.05, 1.0, 0.05, self._apply_tuning)
+
+        self.var_speed_scale = tk.DoubleVar(value=cfg.aim.speed_scale)
+        LabeledSlider(tune_frame, "Множитель скорости (speed_scale):", self.var_speed_scale, 0.1, 2.0, 0.1, self._apply_tuning)
+
+        self.var_deadzone = tk.DoubleVar(value=cfg.aim.deadzone_px)
+        LabeledSlider(tune_frame, "Мёртвая зона (deadzone_px):", self.var_deadzone, 0.0, 5.0, 0.5, self._apply_tuning)
+
+        calib_frame = ttk.LabelFrame(parent, text="Калибровка view_gain", padding=10)
+        calib_frame.pack(fill="x", pady=(0, 10))
+
+        self.lbl_est_gain = ttk.Label(calib_frame, text="est: --")
+        self.lbl_est_gain.pack(side="left", padx=(0, 10))
+
+        sens_row = ttk.Frame(calib_frame)
+        sens_row.pack(side="left")
+        ttk.Label(sens_row, text="Сенса в игре:").pack(side="left", padx=(0, 4))
+        self.ent_sens = ttk.Entry(sens_row, width=6)
+        self.ent_sens.insert(0, "1.0")
+        self.ent_sens.pack(side="left", padx=(0, 4))
+        ttk.Button(sens_row, text="Подставить (0.369 × sens)", command=self._calc_view_gain).pack(side="left")
+
         actions_frame = ttk.Frame(parent)
         actions_frame.pack(fill="x", pady=6)
         ttk.Button(actions_frame, text="Перезагрузить модель", command=self._reload_model).pack(side="left", padx=(0, 6))
@@ -86,6 +129,30 @@ class MainTab:
         cfg.autoshot.focus_zone = self.var_focus_zone.get()
         cfg.autoshot.stop_on_move = bool(self.var_stop_move.get())
         cfg.autoshot.confirm_frames = int(self.var_confirm.get())
+        cfg.aim.view_gain = round(float(self.var_view_gain.get()), 3)
+        cfg.aim.compensate_mouse_during_inference = bool(self.var_comp_mouse.get())
+        cfg.aim.latency_frames = int(self.var_latency.get())
+        cfg.aim.scan_radius = round(float(self.var_scan_radius.get()), 1)
+        cfg.aim.smooth = round(float(self.var_smooth.get()), 2)
+        cfg.aim.speed_scale = round(float(self.var_speed_scale.get()), 2)
+        cfg.aim.deadzone_px = round(float(self.var_deadzone.get()), 2)
+        self.autoshot.set_tracker_alpha_pos(float(self.var_alpha_pos.get()))
+
+    def _calc_view_gain(self):
+        try:
+            sens = float(self.ent_sens.get())
+        except ValueError:
+            return
+        est = round(0.369 * sens, 3)
+        self.var_view_gain.set(est)
+        self._apply_tuning()
+
+    def _sync_est_gain(self):
+        est = self.autoshot._aim.estimated_view_gain
+        if est is not None:
+            self.lbl_est_gain.config(text=f"est: {est:.3f}")
+        else:
+            self.lbl_est_gain.config(text="est: --")
 
     def _reload_model(self):
         ok = self.autoshot.reload_detector()
@@ -108,3 +175,4 @@ class MainTab:
         self.btn_boxes.config(text=f"Рамки ИИ: {'ON' if st.show_boxes else 'OFF'}")
         self.btn_debug.config(text=f"Окно кропа: {'ON' if st.show_predictions else 'OFF'}")
         self.btn_hud.config(text=f"HUD: {'ON' if st.hud_visible else 'OFF'}")
+        self._sync_est_gain()
