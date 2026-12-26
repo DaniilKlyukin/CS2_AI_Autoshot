@@ -52,6 +52,20 @@ class FocusConfig:
     max_step_ratio: float = 0.15
     hysteresis_ratio: float = 1.25
 
+    # Сколько crop-пикселей сдвигается на 1 единицу move_relative (mouse count)
+    view_gain: float = 1.0
+    # Через сколько кадров наш move_relative реально попадает в картинку:
+    # 0 — уже виден на следующем кадре, 1 — через кадр (частый случай при async-захвате)
+    latency_frames: int = 0
+    # Сколько подряд пропущенных кадров детекции удерживать цель до полного сброса
+    max_lost_frames: int = 2
+    # Коэффициент сглаживания позиции α-β фильтра при 60 FPS (меньше = плавнее, больше = резче)
+    filter_alpha: float = 0.45
+    # Выдавать целые шаги с субпиксельным аккумулятором (убирает рассинхрон с int(move))
+    integer_steps: bool = True
+    # Экспериментально: автоматически подстраивать view_gain по наблюдаемому сдвигу цели
+    auto_calibrate_gain: bool = False
+
 
 @dataclass
 class RecorderConfig:

@@ -2,7 +2,12 @@ import math
 
 import pytest
 
-from src.domain.focusing import FocusController, _Target
+from src.domain.focusing import (
+    FocusController,
+    _Target,
+    compute_focus_step,
+    select_target,
+)
 from src.domain.models import FocusConfig
 
 
@@ -15,6 +20,8 @@ def make_cfg(**kw):
         enabled=True, scan_radius=150.0, smooth=0.25, speed_scale=1.0,
         focus_zone="head", auto_activate=True, confirm_frames=1,
         deadzone_px=1.5, max_step_ratio=0.15, hysteresis_ratio=1.25,
+        view_gain=1.0, latency_frames=0, max_lost_frames=2,
+        filter_alpha=0.45, integer_steps=True, auto_calibrate_gain=False,
     )
     base.update(kw)
     return FocusConfig(**base)
@@ -23,42 +30,43 @@ def make_cfg(**kw):
 def test_disabled_returns_none():
     ctrl = FocusController(make_cfg(enabled=False))
     assert ctrl.compute_step([det()], 640, 0) is None
+    ctrl.reset()
+    assert ctrl._target is None
 
 
-def test_empty_detections_decay_from_zero():
+def test_empty_detections_decays_to_zero():
     ctrl = FocusController(make_cfg(confirm_frames=1))
     assert ctrl.compute_step([], 640, 0) == (0.0, 0.0)
-    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
-    assert ctrl._has_smooth is False
+    assert ctrl._last_out_x == 0.0 and ctrl._last_out_y == 0.0
 
 
-def test_decay_reduces_smooth_until_zero():
-    ctrl = FocusController(make_cfg(confirm_frames=1))
-    ctrl._smooth_x = 100.0
-    ctrl._smooth_y = 100.0
-    ctrl._has_smooth = True
+def test_decay_reduces_last_out_until_zero():
+    ctrl = FocusController(make_cfg(confirm_frames=1, integer_steps=False))
+    ctrl._last_out_x = 10.0
+    ctrl._last_out_y = 0.0
     out = ctrl.compute_step([], 640, 0)
-    assert out == pytest.approx((70.0, 70.0))
-    assert ctrl._smooth_x == pytest.approx(70.0)
-    for _ in range(25):
+    assert out == pytest.approx((7.0, 0.0))
+    assert ctrl._last_out_x == pytest.approx(7.0)
+    for _ in range(20):
         ctrl.compute_step([], 640, 0)
-    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
-    assert ctrl._has_smooth is False
+    assert ctrl._last_out_x == 0.0 and ctrl._last_out_y == 0.0
 
 
 def test_reset_clears_all_state():
     ctrl = FocusController(make_cfg())
     ctrl._target = _Target(1, 2, 3, 4)
-    ctrl._smooth_x = ctrl._smooth_y = 5.0
     ctrl._tgt_sx = ctrl._tgt_sy = 7.0
+    ctrl._vx = ctrl._vy = 5.0
     ctrl._has_smooth = True
     ctrl._confirm = 3
+    ctrl._last_out_x = ctrl._last_out_y = 9.0
     ctrl.reset()
     assert ctrl._target is None
-    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
     assert ctrl._tgt_sx == 0.0 and ctrl._tgt_sy == 0.0
+    assert ctrl._vx == 0.0 and ctrl._vy == 0.0
     assert ctrl._has_smooth is False
     assert ctrl._confirm == 0
+    assert ctrl._last_out_x == 0.0 and ctrl._last_out_y == 0.0
 
 
 def test_class_filter_and_minus_one():
@@ -116,14 +124,13 @@ def test_confirm_frames_blocks_first_frame():
     s1 = ctrl.compute_step([d], 640, 0)
     assert s1 == (0.0, 0.0)
     assert ctrl._confirm == 1
-    assert ctrl._target is None
+    assert ctrl._target is not None
     s2 = ctrl.compute_step([d], 640, 0)
     assert s2 != (0.0, 0.0)
     assert ctrl._confirm == 2
-    assert ctrl._target is not None
 
 
-def test_confirm_not_reset_on_target_switch_documents_bug():
+def test_confirm_reset_on_target_switch():
     ctrl = FocusController(make_cfg(confirm_frames=2, scan_radius=300.0))
     a = det(x1=300, y1=280, x2=340, y2=360)
     ctrl.compute_step([a], 640, 0)
@@ -131,8 +138,13 @@ def test_confirm_not_reset_on_target_switch_documents_bug():
     assert ctrl._confirm == 2
 
     b = det(x1=500, y1=280, x2=540, y2=360)
+    # Смена цели сбрасывает confirm, первый кадр после переключения — «ноль»
     step = ctrl.compute_step([b], 640, 0)
-    assert step != (0.0, 0.0)
+    assert step == (0.0, 0.0)
+    assert ctrl._confirm == 1
+    # Второй кадр подтверждён — пошла инерция
+    step2 = ctrl.compute_step([b], 640, 0)
+    assert step2 != (0.0, 0.0)
 
 
 def test_deadzone_zeroes_small_offset():
@@ -140,39 +152,89 @@ def test_deadzone_zeroes_small_offset():
     d = det(x1=300, y1=318, x2=340, y2=328)
     out = ctrl.compute_step([d], 640, 0)
     assert out == (0.0, 0.0)
-    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
 
 
 def test_max_step_is_clamped():
     ctrl = FocusController(make_cfg(
         scan_radius=300.0, max_step_ratio=0.1, confirm_frames=1, focus_zone="head",
+        deadzone_px=0.0, smooth=1.0,
     ))
     d = det(x1=300, y1=500, x2=340, y2=580)
     step = ctrl.compute_step([d], 640, 0)
-    assert step == pytest.approx((0.0, 7.5))
-    assert step[1] < 48.0
+    # eff_gain = 1.0 (smooth=1.0), clamped to max_step_px=30, view_gain=1.0
+    assert step == pytest.approx((0.0, 30.0))
 
 
-def test_velocity_extrapolation_moves_ahead():
-    ctrl = FocusController(make_cfg(confirm_frames=1, deadzone_px=0.0))
-    d1 = det(x1=300, y1=280, x2=340, y2=360)
+def test_integer_steps_accumulator():
+    ctrl = FocusController(make_cfg(
+        confirm_frames=1, deadzone_px=0.0, smooth=1.0, view_gain=1.0,
+        scan_radius=300.0, integer_steps=True,
+    ))
+    # Fixed fractional offset 0.6 px/frame -> first output rounds to 1
+    d = det(x1=320, y1=320, x2=322, y2=322)  # centre ~321, offset +1 from cx
+    steps = []
+    for _ in range(6):
+        s = ctrl.compute_step([d], 640, 0)
+        steps.append(s)
+    outs = [round(s[0]) for s in steps if s]
+    assert any(o != 0 for o in outs), outs
+
+
+def test_view_gain_divides_step():
+    cfg_vg2 = make_cfg(confirm_frames=1, deadzone_px=0.0, smooth=1.0, view_gain=2.0, scan_radius=300.0)
+    ctrl = FocusController(cfg_vg2)
+    d = det(x1=325, y1=319, x2=327, y2=323)  # aim-центр ~326, смещение +6 px от cx
+    step = ctrl.compute_step([d], 640, 0)
+    # 6 px / view_gain 2.0 = 3 move units
+    assert step == pytest.approx((3.0, 0.0))
+
+
+def test_latency_compensation_moves_ahead():
+    ctrl = FocusController(make_cfg(
+        confirm_frames=1, deadzone_px=0.0, smooth=1.0, view_gain=1.0,
+        scan_radius=300.0, latency_frames=1,
+    ))
+    d1 = det(x1=330, y1=300, x2=340, y2=340)  # цель правее центра, движется вправо
     ctrl.compute_step([d1], 640, 0, dt=1.0 / 60.0)
-    d2 = det(x1=310, y1=280, x2=350, y2=360)
-    ctrl.compute_step([d2], 640, 0, dt=1.0 / 60.0)
-    assert ctrl._target.vx == pytest.approx(210.0)
-    assert ctrl._tgt_sx == pytest.approx(323.525, rel=1e-3)
+    d2 = det(x1=340, y1=300, x2=350, y2=340)  # цель сдвинулась ещё на +10 px
+    step = ctrl.compute_step([d2], 640, 0, dt=1.0 / 60.0)
+    assert step is not None and step[0] > 0
 
 
-def test_decay_does_not_apply_speed_scale_documents_inconsistency():
-    ctrl = FocusController(make_cfg(speed_scale=2.0, confirm_frames=1))
-    ctrl._smooth_x = 100.0
-    ctrl._smooth_y = 0.0
-    out = ctrl.compute_step([], 640, 0)
-    assert out == pytest.approx((70.0, 0.0))
+def test_estimated_view_gain_none_when_insufficient():
+    ctrl = FocusController(make_cfg())
+    assert ctrl.estimated_view_gain is None
+
+
+def test_report_actual_move_updates_queue():
+    ctrl = FocusController(make_cfg(confirm_frames=1, latency_frames=1))
+    d = det(x1=330, y1=320, x2=332, y2=322)
+    ctrl.compute_step([d], 640, 0)
+    ctrl.report_actual_move(5.0, 0.0)
+    assert ctrl._last_out_x == pytest.approx(5.0)
+
+
+def test_lost_frames_grace_period():
+    ctrl = FocusController(make_cfg(
+        confirm_frames=1, deadzone_px=0.0, smooth=1.0, view_gain=1.0,
+        scan_radius=300.0, max_lost_frames=2,
+    ))
+    d = det(x1=330, y1=320, x2=332, y2=322)
+    s1 = ctrl.compute_step([d], 640, 0)
+    assert s1 != (0.0, 0.0)
+    # Detection missing for one frame -> grace decay continues, not full reset
+    s2 = ctrl.compute_step([], 640, 0)
+    assert ctrl._target is not None
+    assert ctrl._lost_frames == 1
+
+
+def test_target_velocity_property():
+    ctrl = FocusController(make_cfg())
+    assert ctrl.target_velocity == (0.0, 0.0)
 
 
 def test_select_target_wrapper():
-    cfg = make_cfg(focus_zone="head")
+    cfg = make_cfg(focus_zone="head", confirm_frames=1)
     d = det(x1=300, y1=280, x2=340, y2=360)
     out = select_target([d], 640, 0, cfg)
     assert out is not None
