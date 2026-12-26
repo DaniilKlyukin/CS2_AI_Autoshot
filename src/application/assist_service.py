@@ -13,10 +13,11 @@ from src.domain.ports import (
     DetectorPort,
     ImageStorePort,
     InputPort,
+    MouseDeltaPort,
     ScreenGrabberPort,
     SoundPort,
 )
-from src.domain.focusing import FocusController
+from src.domain.focusing import FocusController, compensate_detections
 from src.domain.tracking import BoxTracker, Track
 from src.domain.targeting import is_center_on_target
 
@@ -31,6 +32,7 @@ class AssistService:
         sound_port: SoundPort,
         debug_view: DebugViewPort,
         image_store: ImageStorePort,
+        mouse_tracker: Optional[MouseDeltaPort] = None,
     ):
         self.cfg = cfg
         self._lock = threading.Lock()
@@ -40,6 +42,7 @@ class AssistService:
         self.sound_port = sound_port
         self.debug_view = debug_view
         self.image_store = image_store
+        self._mouse_tracker = mouse_tracker
 
         self.raw_captures_dir = Path(cfg.capture.raw_captures_dir)
         self.raw_captures_dir.mkdir(parents=True, exist_ok=True)
@@ -58,7 +61,7 @@ class AssistService:
         self.show_predictions = False
         self.show_boxes = False
         self.target_class = cfg.autoshot.default_target_class
-        self.aim_enabled = getattr(cfg, "aim", None) and cfg.aim.enabled
+        self.aim_enabled = bool(getattr(cfg, "aim", None) and cfg.aim.enabled)
         self.recording = False
         self.record_mode = cfg.recorder.mode if cfg.recorder.mode in RECORD_MODES else "ct"
         self.recorded_count = 0
@@ -256,6 +259,12 @@ class AssistService:
     def start(self):
         if self._running:
             return
+        if self._mouse_tracker is not None:
+            try:
+                self._mouse_tracker.start()
+            except Exception as exc:
+                print(f"[Assist] Mouse compensation unavailable: {exc}")
+                self._mouse_tracker = None
         self._running = True
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
@@ -264,6 +273,11 @@ class AssistService:
         self._running = False
         if self._thread is not None:
             self._thread.join(timeout=1.5)
+        if self._mouse_tracker is not None:
+            try:
+                self._mouse_tracker.stop()
+            except Exception:
+                pass
 
     def _loop(self):
         self.sound_port.play("start")
@@ -274,6 +288,7 @@ class AssistService:
         hit_streak = 0
         shot_key_was_down = False
         shot_last_time = 0.0
+        mouse_snap_prev = None
 
         try:
             while self._running:
@@ -350,12 +365,36 @@ class AssistService:
                     det.conf_threshold = self.cfg.model.conf_threshold
                     t0 = time.perf_counter()
                     frame_bgr = self.grabber.grab_bgr()
+                    snap_t0 = None
+                    if (
+                        self._mouse_tracker is not None
+                        and self.cfg.aim.compensate_mouse_during_inference
+                    ):
+                        snap_t0 = self._mouse_tracker.snapshot()
                     raw_dets = det.predict(frame_bgr)
                     lat = (time.perf_counter() - t0) * 1000.0
 
                     if smart_rec and len(raw_dets) > 0 and (now - record_time_last) >= max(0.5, self.cfg.recorder.interval_sec):
                         record_time_last = now
                         self._save_smart_sample(frame_bgr, raw_dets, rec_mode)
+
+                    mx = 0.0
+                    my = 0.0
+                    manual_mx = 0.0
+                    manual_my = 0.0
+                    if snap_t0 is not None:
+                        snap_t1 = self._mouse_tracker.snapshot()
+                        mx = float(snap_t1.x - snap_t0.x)
+                        my = float(snap_t1.y - snap_t0.y)
+                        if mouse_snap_prev is not None:
+                            manual_mx = float(snap_t1.x - mouse_snap_prev.x)
+                            manual_my = float(snap_t1.y - mouse_snap_prev.y)
+                        else:
+                            manual_mx, manual_my = mx, my
+                        mouse_snap_prev = snap_t1
+                        if mx or my:
+                            vg = self._aim.effective_view_gain()
+                            raw_dets = compensate_detections(raw_dets, mx, my, vg)
 
                     # 1) сглаживаем боксы (устраняет дрожание и мерцание)
                     tracks = self._tracker.update(raw_dets)
@@ -381,7 +420,12 @@ class AssistService:
                     self._last_frame_ts = aim_now
                     if self.aim_enabled and getattr(self.cfg, "aim", None) is not None:
                         step = self._aim.compute_step(
-                            smooth_dets, self.grabber.crop_size, enemy_cls, dt=dt,
+                            smooth_dets,
+                            self.grabber.crop_size,
+                            enemy_cls,
+                            dt=dt,
+                            manual_mx=manual_mx,
+                            manual_my=manual_my,
                         )
                         if step is not None and (step[0] or step[1]):
                             self.input_port.move_relative(step[0], step[1])

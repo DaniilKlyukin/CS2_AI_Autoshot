@@ -65,6 +65,7 @@ class FocusConfig:
     integer_steps: bool = True
     # Экспериментально: автоматически подстраивать view_gain по наблюдаемому сдвигу цели
     auto_calibrate_gain: bool = False
+    compensate_mouse_during_inference: bool = True
 
 
 @dataclass

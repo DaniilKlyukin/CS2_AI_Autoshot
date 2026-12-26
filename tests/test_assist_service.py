@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from src.application.assist_service import AssistService
+from src.domain.ports import MouseSnapshot
 from tests.conftest import (
     FakeDebugView, FakeDetector, FakeGrabber, FakeImageStore, FakeInput, FakeSound,
 )
@@ -136,6 +137,28 @@ def test_toggle_aim(service):
     assert svc.aim_enabled is False and "off" in sound.played
 
 
+class FakeMouseTracker:
+    def __init__(self):
+        self._x = 0
+        self._y = 0
+        self.started = False
+        self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def snapshot(self):
+        self._x += 10
+        self._y += 5
+        return MouseSnapshot(self._x, self._y)
+
+    def delta_since(self, snapshot):
+        return self._x - snapshot.x, self._y - snapshot.y
+
+
 def test_loop_does_not_name_error_with_active_trigger(service):
     svc, _, _, detector, inp, _, _, _ = service
     detector._detections = [(0, 0.9, 300, 300, 340, 400)]
@@ -160,4 +183,50 @@ def test_loop_does_not_name_error_with_active_trigger(service):
     finally:
         threading.excepthook = orig_hook
 
+    assert not errors, f"_loop упал: {errors!r}"
+
+
+def test_loop_uses_mouse_delta_compensation(tmp_path, make_cfg):
+    cfg = make_cfg(
+        capture={"raw_captures_dir": str(tmp_path / "raw")},
+        recorder={"output_dir": str(tmp_path / "rec")},
+        aim={
+            "enabled": True,
+            "confirm_frames": 1,
+            "scan_radius": 300.0,
+            "smooth": 1.0,
+            "deadzone_px": 0.0,
+        },
+    )
+    grabber = FakeGrabber(crop_size=640)
+    detector = FakeDetector(detections=[(0, 0.9, 300, 300, 340, 400)])
+    inp = FakeInput()
+    mouse = FakeMouseTracker()
+    svc = AssistService(
+        cfg=cfg,
+        grabber=grabber,
+        detector_factory=lambda: detector,
+        input_port=inp,
+        sound_port=FakeSound(),
+        debug_view=FakeDebugView(),
+        image_store=FakeImageStore(),
+        mouse_tracker=mouse,
+    )
+    svc.auto_check = True
+
+    errors = []
+    orig_hook = threading.excepthook
+
+    def hook(args):
+        errors.append(args.exc_value)
+
+    threading.excepthook = hook
+    try:
+        svc.start()
+        time.sleep(0.2)
+    finally:
+        svc.stop()
+        threading.excepthook = orig_hook
+
+    assert mouse.started and mouse.stopped
     assert not errors, f"_loop упал: {errors!r}"

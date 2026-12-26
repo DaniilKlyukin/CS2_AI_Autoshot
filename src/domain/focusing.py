@@ -7,6 +7,30 @@ from typing import Deque, List, Optional, Tuple
 from src.domain.models import Detection, FocusConfig
 
 
+def shift_detections(
+    detections: List[Detection], dx: float, dy: float
+) -> List[Detection]:
+    """Сдвигает боксы детекций на (dx, dy) в координатах кропа."""
+    if dx == 0.0 and dy == 0.0:
+        return detections
+    return [
+        (cls_id, conf, x1 + dx, y1 + dy, x2 + dx, y2 + dy)
+        for cls_id, conf, x1, y1, x2, y2 in detections
+    ]
+
+
+def compensate_detections(
+    detections: List[Detection],
+    mx: float,
+    my: float,
+    vg: float,
+) -> List[Detection]:
+    """Компенсирует сдвиг кадра за время инференса реальной дельтой мыши."""
+    if mx == 0.0 and my == 0.0:
+        return detections
+    return shift_detections(detections, -mx * vg, -my * vg)
+
+
 @dataclass
 class _Target:
     tx: float
@@ -109,6 +133,9 @@ class FocusController:
         if len(self._vg_samples) < 5:
             return None
         return float(statistics.median(self._vg_samples))
+
+    def effective_view_gain(self) -> float:
+        return self._effective_view_gain()
 
     @property
     def target_velocity(self) -> Tuple[float, float]:
@@ -269,6 +296,8 @@ class FocusController:
         crop_size: int,
         target_class: int,
         dt: float = 1.0 / 60.0,
+        manual_mx: float = 0.0,
+        manual_my: float = 0.0,
     ) -> Optional[Tuple[float, float]]:
         if not self.cfg.enabled:
             self.reset()
@@ -280,6 +309,8 @@ class FocusController:
 
         # Извлекаем именно тот шаг, который к текущему кадру реально сдвинул картинку
         comp_mx, comp_my = self._pop_compensated_move()
+        comp_mx += float(manual_mx)
+        comp_my += float(manual_my)
 
         picked = self.pick(
             detections,

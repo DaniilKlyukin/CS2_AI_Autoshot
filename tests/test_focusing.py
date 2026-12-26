@@ -5,8 +5,10 @@ import pytest
 from src.domain.focusing import (
     FocusController,
     _Target,
+    compensate_detections,
     compute_focus_step,
     select_target,
+    shift_detections,
 )
 from src.domain.models import FocusConfig
 
@@ -247,3 +249,40 @@ def test_compute_focus_step_wrapper():
     d = det()
     out = compute_focus_step([d], 640, 0, cfg, dt=1.0 / 60.0)
     assert out is not None and out != (0.0, 0.0)
+
+
+def test_shift_detections_moves_boxes():
+    d = det()
+    out = shift_detections([d], 10.0, -5.0)
+    assert out[0][2:] == pytest.approx((310.0, 275.0, 350.0, 355.0))
+    assert out[0][:2] == d[:2]
+
+
+def test_compensate_detections_uses_view_gain():
+    d = det(x1=300, y1=280, x2=340, y2=360)
+    out = compensate_detections([d], 4.0, -2.0, 2.5)
+    assert out[0][2:] == pytest.approx((290.0, 285.0, 330.0, 365.0))
+
+
+def test_manual_comp_keeps_target_across_camera_jump():
+    ctrl = FocusController(make_cfg(confirm_frames=2, scan_radius=300.0))
+    d1 = det(x1=310, y1=280, x2=350, y2=360)
+    assert ctrl.compute_step([d1], 640, 0, dt=1.0 / 60.0) == (0.0, 0.0)
+
+    shifted = compensate_detections([d1], 200.0, 0.0, 1.0)
+    step = ctrl.compute_step(
+        shifted, 640, 0, dt=1.0 / 60.0, manual_mx=200.0, manual_my=0.0
+    )
+    assert step != (0.0, 0.0)
+    assert ctrl._confirm == 2
+
+
+def test_without_manual_comp_camera_jump_is_treated_as_new_target():
+    ctrl = FocusController(make_cfg(confirm_frames=2, scan_radius=300.0))
+    d1 = det(x1=310, y1=280, x2=350, y2=360)
+    ctrl.compute_step([d1], 640, 0, dt=1.0 / 60.0)
+
+    shifted = compensate_detections([d1], 200.0, 0.0, 1.0)
+    step = ctrl.compute_step(shifted, 640, 0, dt=1.0 / 60.0)
+    assert step == (0.0, 0.0)
+    assert ctrl._confirm == 1

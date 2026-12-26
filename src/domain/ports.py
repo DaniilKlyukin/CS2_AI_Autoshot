@@ -1,7 +1,24 @@
-from typing import Callable, List, Optional, Protocol
+from dataclasses import dataclass
+from typing import Callable, List, Optional, Protocol, Tuple
 import numpy as np
 
 from .models import AppConfig, Detection, EngineStatus, RadarSnapshot
+
+
+@dataclass(frozen=True)
+class MouseSnapshot:
+    x: int
+    y: int
+
+
+class MouseDeltaPort(Protocol):
+    def start(self) -> None: ...
+
+    def stop(self) -> None: ...
+
+    def snapshot(self) -> MouseSnapshot: ...
+
+    def delta_since(self, snapshot: MouseSnapshot) -> Tuple[int, int]: ...
 
 
 class ScreenGrabberPort(Protocol):

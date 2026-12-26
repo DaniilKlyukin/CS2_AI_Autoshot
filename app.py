@@ -1,3 +1,5 @@
+import sys
+
 from src.adapters.audio_wasapi import WasapiLoopbackAdapter
 from src.adapters.capture_screen import ScreenCapture
 from src.adapters.config_yaml import load_config, save_config
@@ -38,6 +40,15 @@ def build_app():
     shell = WinShellAdapter()
     audio_port = WasapiLoopbackAdapter(cfg.sound_radar)
 
+    mouse_tracker = None
+    if sys.platform == "win32":
+        try:
+            from src.adapters.raw_input_mouse import RawMouseReader
+
+            mouse_tracker = RawMouseReader()
+        except Exception as exc:
+            print(f"[Mouse] Raw input unavailable: {exc}")
+
     autoshot = AssistService(
         cfg=cfg,
         grabber=grabber,
@@ -46,6 +57,7 @@ def build_app():
         sound_port=sound_port,
         debug_view=debug_view,
         image_store=image_store,
+        mouse_tracker=mouse_tracker,
     )
 
     radar = RadarService(
