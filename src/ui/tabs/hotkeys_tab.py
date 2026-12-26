@@ -20,6 +20,7 @@ class HotkeysTab:
         ("toggle_record", "Старт/Пауза записи"),
         ("switch_record_mode", "Папка записи (CT/T/Mix)"),
         ("toggle_radar", "Вкл/Выкл звуковой радар"),
+        ("toggle_aim", "Вкл/Выкл Аим-ассистент"),
     ]
 
     def __init__(self, parent, cfg: HotkeysConfig, ui_cfg, binder, input_port, on_reset, on_hotkeys_changed, on_save_config):

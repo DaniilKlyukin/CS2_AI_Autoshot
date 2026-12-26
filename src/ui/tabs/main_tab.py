@@ -25,6 +25,9 @@ class MainTab:
         self.btn_auto = ttk.Button(btn_row, text="AutoShot: OFF", command=self.autoshot.toggle_autoshot)
         self.btn_auto.pack(side="left", expand=True, fill="x", padx=2)
 
+        self.btn_aim = ttk.Button(btn_row, text="Aim: OFF", command=self.autoshot.toggle_aim)
+        self.btn_aim.pack(side="left", expand=True, fill="x", padx=2)
+
         self.btn_target = ttk.Button(btn_row, text="Цель: CT", command=self.autoshot.switch_enemy)
         self.btn_target.pack(side="left", expand=True, fill="x", padx=2)
 
@@ -96,9 +99,10 @@ class MainTab:
         messagebox.showinfo("Сохранено", "Параметры сохранены в config.yaml")
 
     def sync_status(self, st: EngineStatus):
-        self.lbl_ui_status.config(text=f"AutoShot: {'ВКЛ' if st.auto_check else 'ВЫКЛ'} | Кроп: {st.crop_size}x{st.crop_size}")
+        self.lbl_ui_status.config(text=f"AutoShot: {'ВКЛ' if st.auto_check else 'ВЫКЛ'} | Aim: {'ВКЛ' if st.aim_enabled else 'ВЫКЛ'} | Кроп: {st.crop_size}x{st.crop_size}")
         self.lbl_ui_model.config(text=f"Модель: {st.model_info} | Задержка: {st.latency_ms:.1f} мс")
         self.btn_auto.config(text=f"AutoShot: {'ON' if st.auto_check else 'OFF'}")
+        self.btn_aim.config(text=f"Aim: {'ON' if st.aim_enabled else 'OFF'}")
         target_map = {0: "Цель: CT", 1: "Цель: T", -1: "Цель: ВСЕ"}
         self.btn_target.config(text=target_map.get(st.enemy_class, "Цель: ВСЕ"))
         self.btn_boxes.config(text=f"Рамки ИИ: {'ON' if st.show_boxes else 'OFF'}")

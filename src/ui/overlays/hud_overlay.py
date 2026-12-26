@@ -33,6 +33,9 @@ class HudOverlay:
         self.lbl_auto = tk.Label(container, text="AUTOSHOT: OFF", fg="#8b949e", bg="#111318", font=("Consolas", 10, "bold"))
         self.lbl_auto.pack(anchor="w", pady=(2, 0))
 
+        self.lbl_aim = tk.Label(container, text="AIM: OFF", fg="#8b949e", bg="#111318", font=("Consolas", 10, "bold"))
+        self.lbl_aim.pack(anchor="w", pady=(2, 0))
+
         self.lbl_target = tk.Label(container, text="ЦЕЛЬ: CT", fg="#40c4ff", bg="#111318", font=("Consolas", 10, "bold"))
         self.lbl_target.pack(anchor="w")
 
@@ -51,7 +54,7 @@ class HudOverlay:
         self.lbl_keys = tk.Label(container, text="", fg="#9ea7b3", bg="#111318", justify="left", font=("Consolas", 8))
         self.lbl_keys.pack(anchor="w")
 
-        for widget in (self.win, container, header, self.lbl_auto, self.lbl_target,
+        for widget in (self.win, container, header, self.lbl_auto, self.lbl_aim, self.lbl_target,
                        self.lbl_rec, self.lbl_dbg, self.lbl_model, self.lbl_keys):
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._on_drag)
@@ -94,6 +97,11 @@ class HudOverlay:
         else:
             self.lbl_auto.config(text=f"AUTOSHOT: OFF ({z_txt}{move_txt})", fg="#78828c")
 
+        if status.aim_enabled:
+            self.lbl_aim.config(text="AIM: ON", fg="#00e676")
+        else:
+            self.lbl_aim.config(text="AIM: OFF", fg="#78828c")
+
         if status.enemy_class == 0:
             self.lbl_target.config(text="ЦЕЛЬ: CT (Спецназ)", fg="#40c4ff")
         elif status.enemy_class == 1:
@@ -117,11 +125,13 @@ class HudOverlay:
         else:
             self.lbl_model.config(text=status.model_info, fg="#ffab40")
 
+        aim_key = hotkeys.toggle_aim.upper() if hasattr(hotkeys, 'toggle_aim') and hotkeys.toggle_aim else "F11"
         keys_text = (
-            f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{hotkeys.switch_enemy.upper()}] Цель\n"
-            f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.toggle_debug.upper()}] Рамки\n"
-            f"[{hotkeys.screenshot.upper()}] Снимок [{hotkeys.switch_record_mode.upper()}] Папка\n"
-            f"[{hotkeys.toggle_record.upper()}] АвтоЗап [{hotkeys.toggle_radar.upper()}] Радар\n"
-            f"[{hotkeys.toggle_hud.upper()}] HUD    [{hotkeys.toggle_panel.upper()}] Меню"
+            f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{aim_key}] Аим\n"
+            f"[{hotkeys.switch_enemy.upper()}] Цель   [{hotkeys.toggle_debug.upper()}] Рамки\n"
+            f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.screenshot.upper()}] Снимок\n"
+            f"[{hotkeys.toggle_record.upper()}] АвтоЗап [{hotkeys.switch_record_mode.upper()}] Папка\n"
+            f"[{hotkeys.toggle_radar.upper()}] Радар  [{hotkeys.toggle_hud.upper()}] HUD\n"
+            f"[{hotkeys.toggle_panel.upper()}] Меню"
         )
         self.lbl_keys.config(text=keys_text)

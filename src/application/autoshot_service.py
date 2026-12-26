@@ -128,12 +128,21 @@ class AutoshotService:
                 radar_visible=self.radar_visible,
                 aim_zone=self.cfg.autoshot.aim_zone,
                 stop_on_move=self.cfg.autoshot.stop_on_move,
+                aim_enabled=self.aim_enabled,
             )
 
     def toggle_autoshot(self):
         with self._lock:
             self.auto_check = not self.auto_check
             state = self.auto_check
+        self.sound_port.play("on" if state else "off")
+
+    def toggle_aim(self):
+        with self._lock:
+            self.aim_enabled = not self.aim_enabled
+            state = self.aim_enabled
+            if getattr(self.cfg, "aim", None) is not None:
+                self.cfg.aim.enabled = state
         self.sound_port.play("on" if state else "off")
 
     def switch_enemy(self):
@@ -305,6 +314,9 @@ class AutoshotService:
                     elif self._safe_pressed(hk.toggle_radar):
                         key_time_last = now
                         self.toggle_radar()
+                    elif hk.toggle_aim and self._safe_pressed(hk.toggle_aim):
+                        key_time_last = now
+                        self.toggle_aim()
 
                 with self._lock:
                     auto = self.auto_check

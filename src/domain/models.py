@@ -76,6 +76,7 @@ class HotkeysConfig:
     toggle_record: str = "f8"
     switch_record_mode: str = "f9"
     toggle_radar: str = "f10"
+    toggle_aim: str = "f11"
 
 
 @dataclass
@@ -147,6 +148,7 @@ class EngineStatus:
     stop_on_move: bool
     trigger_held: bool = False
     tracks: List["Track"] = field(default_factory=list)
+    aim_enabled: bool = False
 
 
 @dataclass

@@ -128,6 +128,14 @@ def test_reload_detector_missing_weights(tmp_path, make_cfg):
     assert svc.get_status().model_loaded is False
 
 
+def test_toggle_aim(service):
+    svc, _, _, _, _, sound, _, _ = service
+    svc.toggle_aim()
+    assert svc.aim_enabled is True and "on" in sound.played
+    svc.toggle_aim()
+    assert svc.aim_enabled is False and "off" in sound.played
+
+
 def test_loop_does_not_name_error_with_active_trigger(service):
     svc, _, _, detector, inp, _, _, _ = service
     detector._detections = [(0, 0.9, 300, 300, 340, 400)]
