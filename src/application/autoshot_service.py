@@ -16,7 +16,8 @@ from src.domain.ports import (
     ScreenGrabberPort,
     SoundPort,
 )
-from src.domain.aiming import compute_aim_step
+from src.domain.aiming import AimController
+from src.domain.tracking import BoxTracker, Track
 
 
 class AutoshotService:
@@ -65,6 +66,18 @@ class AutoshotService:
         self.latency_ms = 0.0
         self.radar_visible = cfg.sound_radar.enabled
         self.last_detections: List[Detection] = []
+        self._tracker = BoxTracker(
+            iou_threshold=0.35,
+            alpha_pos=0.55,
+            alpha_size=0.35,
+            max_age=6,
+            min_hits=2,
+            create_threshold=0.50,
+            keep_threshold=0.35,
+        )
+        self._aim = AimController(cfg.aim)
+        self._last_frame_ts = time.perf_counter()
+        self._last_tracks: List[Track] = []
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -100,6 +113,7 @@ class AutoshotService:
                 show_predictions=self.show_predictions,
                 show_boxes=self.show_boxes,
                 detections=list(self.last_detections),
+                tracks=list(getattr(self, "_last_tracks", [])),
                 recording=self.recording,
                 record_mode=self.record_mode,
                 recorded_count=self.recorded_count,
@@ -127,6 +141,8 @@ class AutoshotService:
             idx = order.index(self.enemy_class) if self.enemy_class in order else 0
             self.enemy_class = order[(idx + 1) % len(order)]
             ec = self.enemy_class
+        self._tracker.reset()
+        self._aim.reset()
         if ec == 0:
             self.sound_port.play("ct")
         elif ec == 1:
@@ -321,31 +337,45 @@ class AutoshotService:
                     det.conf_threshold = self.cfg.model.conf_threshold
                     t0 = time.perf_counter()
                     frame_bgr = self.grabber.grab_bgr()
-                    detections = det.predict(frame_bgr)
+                    raw_dets = det.predict(frame_bgr)
                     lat = (time.perf_counter() - t0) * 1000.0
 
-                    if smart_rec and len(detections) > 0 and (now - record_time_last) >= max(0.5, self.cfg.recorder.interval_sec):
+                    if smart_rec and len(raw_dets) > 0 and (now - record_time_last) >= max(0.5, self.cfg.recorder.interval_sec):
                         record_time_last = now
-                        self._save_smart_sample(frame_bgr, detections, rec_mode)
+                        self._save_smart_sample(frame_bgr, raw_dets, rec_mode)
+
+                    # 1) сглаживаем боксы (устраняет дрожание и мерцание)
+                    tracks = self._tracker.update(raw_dets)
+
+                    # 2) сглаженные детекции — во все потребители
+                    smooth_dets = [t.as_detection() for t in tracks]
+                    self._last_tracks = tracks
 
                     with self._lock:
                         self.latency_ms = lat
-                        self.last_detections = detections if show_bx else []
+                        self.last_detections = smooth_dets if show_bx else []
 
                     if show_dbg:
-                        self.debug_view.show(frame_bgr, detections, enemy_cls, lat)
+                        self.debug_view.show(frame_bgr, smooth_dets, enemy_cls, lat)
                         debug_window_open = True
                     elif debug_window_open:
                         self.debug_view.close()
                         debug_window_open = False
 
+                    # 3) аим — по сглаженным, с реальным dt
+                    aim_now = time.perf_counter()
+                    dt = aim_now - self._last_frame_ts
+                    self._last_frame_ts = aim_now
                     if self.aim_enabled and getattr(self.cfg, "aim", None) is not None:
-                        step = compute_aim_step(detections, self.grabber.crop_size, enemy_cls, self.cfg.aim)
-                        if step is not None:
+                        step = self._aim.compute_step(
+                            smooth_dets, self.grabber.crop_size, enemy_cls, dt=dt,
+                        )
+                        if step is not None and (step[0] or step[1]):
                             self.input_port.move_relative(step[0], step[1])
 
+                    # 4) автовыстрел — тоже по сглаженным детекциям
                     if trigger_active:
-                        if is_crosshair_on_enemy(detections, self.grabber.crop_size, enemy_cls, self.cfg.autoshot):
+                        if is_crosshair_on_enemy(smooth_dets, self.grabber.crop_size, enemy_cls, self.cfg.autoshot):
                             hit_streak += 1
                         else:
                             hit_streak = 0

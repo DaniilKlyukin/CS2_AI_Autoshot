@@ -125,7 +125,12 @@ class AutoshotAppWindow:
         self.tab_data.sync_record_info(st.recorded_count)
 
         self.hud.sync(st, self.cfg.hotkeys)
-        self.box_overlay.sync(st.show_boxes, st.detections, st.enemy_class, st.model_loaded)
+        self.box_overlay.sync(
+            st.show_boxes,
+            getattr(st, "tracks", []),
+            st.enemy_class,
+            st.model_loaded,
+        )
 
         if st.radar_visible != self._last_radar_enabled:
             self._last_radar_enabled = st.radar_visible

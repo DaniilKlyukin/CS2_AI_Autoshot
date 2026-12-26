@@ -1,88 +1,126 @@
 import tkinter as tk
-from typing import List
+from typing import Dict, List, Tuple
 
-from src.domain.models import Detection
+from src.domain.tracking import Track
 from src.ui.win32_helpers import make_clickthrough
 
 
 class BoxOverlay:
-    """Прозрачный оверлей точно по зоне захвата экрана для отрисовки Bounding Box ИИ."""
+    """Оверлей рамок ИИ поверх игры.
 
-    TRANSPARENT_KEY = "#010101"
+    Ключевое отличие от наивного варианта:
+      * объекты Canvas не пересоздаются каждый кадр — используется пул
+        прямоугольников, индексированный по track_id (устраняет мерцание);
+      * координаты обновляются через canvas.coords() без delete/recreate;
+      * цвет квантован (3 градации по conf) — рамка не мигает от шума conf;
+      * цвета фиксированы по классу.
+    """
 
-    def __init__(self, root: tk.Tk, region: tuple[int, int, int, int]):
-        x0, y0, x1, y1 = region
-        size = x1 - x0
-        self.size = size
+    def __init__(self, root: tk.Tk, region: Tuple[int, int, int, int]) -> None:
+        # region = (x, y, width, height) — как отдаёт ScreenCapture
+        x, y, w, h = region
+        self.region = region
 
-        self.win = tk.Toplevel(root)
-        self.win.title("CS2 AI Boxes")
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
-        try:
-            self.win.attributes("-toolwindow", True)
-            self.win.attributes("-transparentcolor", self.TRANSPARENT_KEY)
-        except tk.TclError:
-            pass
-
-        self.win.configure(bg=self.TRANSPARENT_KEY)
-        self.win.geometry(f"{size}x{size}+{x0}+{y0}")
+        self.top = tk.Toplevel(root)
+        self.top.overrideredirect(True)
+        self.top.geometry(f"{w}x{h}+{x}+{y}")
+        self.top.attributes("-topmost", True)
+        self.top.attributes("-transparentcolor", "black")
+        self.top.configure(bg="black")
+        self.top.withdraw()
 
         self.canvas = tk.Canvas(
-            self.win,
-            width=size,
-            height=size,
-            bg=self.TRANSPARENT_KEY,
+            self.top,
+            bg="black",
             highlightthickness=0,
+            bd=0,
+            width=w,
+            height=h,
         )
-        self.canvas.pack()
+        self.canvas.pack(fill="both", expand=True)
 
-        make_clickthrough(self.win)
-        self.win.withdraw()
+        try:
+            make_clickthrough(self.top)
+        except Exception:
+            # если win32 не доступен — оверлей всё равно работает, просто не clickthrough
+            pass
 
-    def sync(self, enabled: bool, detections: List[Detection], enemy_class: int, model_loaded: bool):
-        is_visible = bool(self.win.winfo_viewable())
-        if enabled and not is_visible:
-            self.win.deiconify()
-            make_clickthrough(self.win)
-        elif not enabled and is_visible:
-            self.win.withdraw()
+        self._rects: Dict[int, Tuple[int, int]] = {}  # track_id -> (rect_id, label_id)
+        self._visible = False
 
-        if not enabled:
+    # ---------- helpers ----------
+
+    def _color(self, cls_id: int, conf: float) -> str:
+        """Цвет по классу, яркость — 3 градации по conf (без мерцания)."""
+        base = (0, 255, 102) if cls_id == 0 else (255, 90, 90)
+        if conf > 0.75:
+            k = 1.00
+        elif conf > 0.55:
+            k = 0.85
+        else:
+            k = 0.70
+        r, g, b = (int(c * k) for c in base)
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def _hide_all(self) -> None:
+        for rect_id, label_id in self._rects.values():
+            self.canvas.delete(rect_id)
+            self.canvas.delete(label_id)
+        self._rects.clear()
+
+    # ---------- sync ----------
+
+    def sync(
+        self,
+        show: bool,
+        tracks: List[Track],
+        enemy_class: int,
+        model_loaded: bool,
+    ) -> None:
+        if not show or not model_loaded:
+            if self._visible:
+                self._hide_all()
+                self.top.withdraw()
+                self._visible = False
             return
 
-        self.canvas.delete("all")
+        if not self._visible:
+            self.top.deiconify()
+            self._visible = True
 
-        s = self.size - 1
-        c_len = 16
-        border_col = "#2b4257"
-        for (px, py, dx, dy) in [(1, 1, 1, 1), (s, 1, -1, 1), (1, s, 1, -1), (s, s, -1, -1)]:
-            self.canvas.create_line(px, py, px + c_len * dx, py, fill=border_col, width=1)
-            self.canvas.create_line(px, py, px, py + c_len * dy, fill=border_col, width=1)
+        active_ids = set()
 
-        if not model_loaded:
-            self.canvas.create_text(
-                self.size // 2, 20,
-                text="МОДЕЛЬ НЕ ЗАГРУЖЕНА",
-                fill="#ffab40",
-                font=("Consolas", 10, "bold"),
-            )
-            return
+        for t in tracks:
+            if enemy_class != -1 and t.cls_id != enemy_class:
+                continue
+            active_ids.add(t.track_id)
 
-        for cls_id, conf, x1, y1, x2, y2 in detections:
-            is_target = (enemy_class == -1) or (cls_id == enemy_class)
-            color = "#00b0ff" if cls_id == 0 else "#ff3d3d"
-            cls_name = "CT" if cls_id == 0 else "T"
+            color = self._color(t.cls_id, t.conf)
+            label = f"{'CT' if t.cls_id == 0 else 'T'} {t.conf:.2f}"
+            label_y = max(12.0, t.y1 - 14.0)
 
-            self.canvas.create_rectangle(
-                x1, y1, x2, y2,
-                outline=color,
-                width=2 if is_target else 1,
-                dash=() if is_target else (4, 3),
-            )
+            existing = self._rects.get(t.track_id)
+            if existing is None:
+                rect_id = self.canvas.create_rectangle(
+                    t.x1, t.y1, t.x2, t.y2,
+                    outline=color, width=2,
+                )
+                label_id = self.canvas.create_text(
+                    t.x1 + 4, label_y,
+                    anchor="w", fill=color, text=label,
+                    font=("Consolas", 9),
+                )
+                self._rects[t.track_id] = (rect_id, label_id)
+            else:
+                rect_id, label_id = existing
+                self.canvas.coords(rect_id, t.x1, t.y1, t.x2, t.y2)
+                self.canvas.coords(label_id, t.x1 + 4, label_y)
+                self.canvas.itemconfigure(rect_id, outline=color)
+                self.canvas.itemconfigure(label_id, text=label, fill=color)
 
-            label = f"{cls_name} {conf:.2f}"
-            tx = max(4, x1)
-            ty = max(12, y1 - 8)
-            self.canvas.create_text(tx + 1, ty + 1, text=label, fill="#080808", anchor="w", font=("Consolas", 9, "bold"))
-            self.canvas.create_text(tx, ty, text=label, fill=color, anchor="w", font=("Consolas", 9, "bold"))
+        # Удаляем неактуальные
+        stale = set(self._rects) - active_ids
+        for tid in stale:
+            rect_id, label_id = self._rects.pop(tid)
+            self.canvas.delete(rect_id)
+            self.canvas.delete(label_id)

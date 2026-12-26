@@ -1,5 +1,8 @@
 from dataclasses import asdict, dataclass, field
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.domain.tracking import Track
 
 
 Detection = Tuple[int, float, float, float, float, float]
@@ -38,11 +41,16 @@ class AutoshotConfig:
 @dataclass
 class AimConfig:
     enabled: bool = False
-    fov_radius: int = 150
+    fov_radius: float = 150.0
     smooth: float = 0.25
     speed_scale: float = 1.0
     aim_zone: str = "head"
     auto_fire: bool = True
+
+    confirm_frames: int = 2
+    deadzone_px: float = 1.5
+    max_step_ratio: float = 0.15
+    hysteresis_ratio: float = 1.25
 
 
 @dataclass
@@ -138,6 +146,7 @@ class EngineStatus:
     aim_zone: str
     stop_on_move: bool
     trigger_held: bool = False
+    tracks: List["Track"] = field(default_factory=list)
 
 
 @dataclass
