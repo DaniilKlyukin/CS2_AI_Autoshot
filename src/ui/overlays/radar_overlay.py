@@ -10,7 +10,7 @@ class RadarOverlay:
     def __init__(self, root: tk.Tk, radar_cfg):
         self.cfg = radar_cfg
         self.win = tk.Toplevel(root)
-        self.win.title("CS2 Sound Radar")
+        self.win.title(" Sound Radar")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", radar_cfg.opacity)

@@ -14,7 +14,7 @@ def test_bind_ok():
 
 def test_bind_conflict():
     inp = FakeInput()
-    inp._next_keys = ["f2"]  # уже занято toggle_autoshot
+    inp._next_keys = ["f2"]  # уже занято toggle_assist
     original = HotkeysConfig()
     status, key, hk = HotkeyBinder(inp).bind_key("toggle_debug", original)
     assert status == "conflict"

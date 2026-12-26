@@ -22,7 +22,7 @@ class MainTab:
         btn_row = ttk.Frame(parent)
         btn_row.pack(fill="x", pady=(0, 10))
 
-        self.btn_auto = ttk.Button(btn_row, text="AutoShot: OFF", command=self.autoshot.toggle_autoshot)
+        self.btn_auto = ttk.Button(btn_row, text="AutoShot: OFF", command=self.autoshot.toggle_assist)
         self.btn_auto.pack(side="left", expand=True, fill="x", padx=2)
 
         self.btn_aim = ttk.Button(btn_row, text="Aim: OFF", command=self.autoshot.toggle_aim)
@@ -44,7 +44,7 @@ class MainTab:
         tune_frame.pack(fill="x", pady=(0, 10))
 
         self.var_conf = tk.DoubleVar(value=cfg.model.conf_threshold)
-        self.var_cool = tk.DoubleVar(value=cfg.autoshot.shoot_cooldown)
+        self.var_cool = tk.DoubleVar(value=cfg.autoshot.activate_cooldown)
         self.var_shrink_x = tk.DoubleVar(value=cfg.autoshot.hitbox_shrink_x)
 
         from src.ui.widgets import LabeledSlider
@@ -56,8 +56,8 @@ class MainTab:
         zone_row = ttk.Frame(tune_frame)
         zone_row.pack(fill="x", pady=(0, 6))
         ttk.Label(zone_row, text="Зона срабатывания:", width=22).pack(side="left")
-        self.var_aim_zone = tk.StringVar(value=cfg.autoshot.aim_zone)
-        cb_zone = ttk.Combobox(zone_row, textvariable=self.var_aim_zone, values=["torso", "head", "full"], state="readonly", width=10)
+        self.var_focus_zone = tk.StringVar(value=cfg.autoshot.focus_zone)
+        cb_zone = ttk.Combobox(zone_row, textvariable=self.var_focus_zone, values=["torso", "head", "full"], state="readonly", width=10)
         cb_zone.pack(side="left", padx=4)
         cb_zone.bind("<<ComboboxSelected>>", lambda _e: self._apply_tuning())
         ttk.Label(zone_row, text="(torso=Торс+Голова, head=Голова, full=Весь бокс)", foreground="#666666").pack(side="left", padx=4)
@@ -81,9 +81,9 @@ class MainTab:
     def _apply_tuning(self):
         cfg = self.cfg
         cfg.model.conf_threshold = round(float(self.var_conf.get()), 2)
-        cfg.autoshot.shoot_cooldown = round(float(self.var_cool.get()), 2)
+        cfg.autoshot.activate_cooldown = round(float(self.var_cool.get()), 2)
         cfg.autoshot.hitbox_shrink_x = round(float(self.var_shrink_x.get()), 2)
-        cfg.autoshot.aim_zone = self.var_aim_zone.get()
+        cfg.autoshot.focus_zone = self.var_focus_zone.get()
         cfg.autoshot.stop_on_move = bool(self.var_stop_move.get())
         cfg.autoshot.confirm_frames = int(self.var_confirm.get())
 
@@ -104,7 +104,7 @@ class MainTab:
         self.btn_auto.config(text=f"AutoShot: {'ON' if st.auto_check else 'OFF'}")
         self.btn_aim.config(text=f"Aim: {'ON' if st.aim_enabled else 'OFF'}")
         target_map = {0: "Цель: CT", 1: "Цель: T", -1: "Цель: ВСЕ"}
-        self.btn_target.config(text=target_map.get(st.enemy_class, "Цель: ВСЕ"))
+        self.btn_target.config(text=target_map.get(st.target_class, "Цель: ВСЕ"))
         self.btn_boxes.config(text=f"Рамки ИИ: {'ON' if st.show_boxes else 'OFF'}")
         self.btn_debug.config(text=f"Окно кропа: {'ON' if st.show_predictions else 'OFF'}")
         self.btn_hud.config(text=f"HUD: {'ON' if st.hud_visible else 'OFF'}")

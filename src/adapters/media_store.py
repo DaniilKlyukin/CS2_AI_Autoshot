@@ -62,7 +62,7 @@ def download_video(
 
     # Ищем cookies.txt в корне проекта, в Загрузках и т.д.
     cookies_candidates = [
-        Path("E:/Other/CS2_Autoshot/cookies.txt"),
+        Path("E:/Other/TargetAssist/cookies.txt"),
         Path("cookies.txt"),
         Path.home() / "Downloads" / "cookies.txt",
         Path.home() / "Downloads" / "youtube.com_cookies.txt",
@@ -71,7 +71,7 @@ def download_video(
     if not cookie_file:
         raise RuntimeError(
             "Файл cookies.txt не найден!\n"
-            "Сохраните его в E:\\Other\\CS2_Autoshot\\cookies.txt (размер > 0 КБ).\n"
+            "Сохраните его в E:\\Other\\TargetAssist\\cookies.txt (размер > 0 КБ).\n"
             "Куки нужно экспортировать через окно Инкогнито браузера."
         )
 

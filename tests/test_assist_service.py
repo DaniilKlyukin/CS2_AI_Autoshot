@@ -4,7 +4,7 @@ import time
 import numpy as np
 import pytest
 
-from src.application.autoshot_service import AutoshotService
+from src.application.assist_service import AssistService
 from tests.conftest import (
     FakeDebugView, FakeDetector, FakeGrabber, FakeImageStore, FakeInput, FakeSound,
 )
@@ -22,7 +22,7 @@ def service(tmp_path, make_cfg):
     sound = FakeSound()
     debug = FakeDebugView()
     store = FakeImageStore()
-    svc = AutoshotService(
+    svc = AssistService(
         cfg=cfg,
         grabber=grabber,
         detector_factory=lambda: detector,
@@ -36,21 +36,21 @@ def service(tmp_path, make_cfg):
 
 def test_switch_enemy_cycles(service):
     svc, _, _, _, _, sound, _, _ = service
-    assert svc.enemy_class == 0
+    assert svc.target_class == 0
     svc.switch_enemy()
-    assert svc.enemy_class == 1
+    assert svc.target_class == 1
     svc.switch_enemy()
-    assert svc.enemy_class == -1
+    assert svc.target_class == -1
     svc.switch_enemy()
-    assert svc.enemy_class == 0
+    assert svc.target_class == 0
     assert sound.played == ["t", "on", "ct"]
 
 
-def test_toggle_autoshot(service):
+def test_toggle_assist(service):
     svc, _, _, _, _, sound, _, _ = service
-    svc.toggle_autoshot()
+    svc.toggle_assist()
     assert svc.auto_check is True and "on" in sound.played
-    svc.toggle_autoshot()
+    svc.toggle_assist()
     assert svc.auto_check is False and "off" in sound.played
 
 
@@ -69,7 +69,7 @@ def test_get_status_fields(service):
     svc, _, grabber, _, _, _, _, _ = service
     st = svc.get_status()
     assert st.crop_size == 640
-    assert st.enemy_class == 0
+    assert st.target_class == 0
     assert st.auto_check is False
     assert st.detections == []
     assert st.tracks == []
@@ -114,7 +114,7 @@ def test_reload_detector_missing_weights(tmp_path, make_cfg):
     def failing_factory():
         raise FileNotFoundError("no weights")
 
-    svc = AutoshotService(
+    svc = AssistService(
         cfg=cfg,
         grabber=FakeGrabber(),
         detector_factory=failing_factory,

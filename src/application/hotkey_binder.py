@@ -4,9 +4,9 @@ from src.domain.ports import InputPort
 
 HOTKEY_FIELDS = (
     "screenshot",
-    "toggle_autoshot",
+    "toggle_assist",
     "switch_enemy",
-    "hold_trigger",
+    "hold_activate",
     "toggle_debug",
     "toggle_hud",
     "toggle_panel",

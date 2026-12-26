@@ -74,7 +74,7 @@ class BoxOverlay:
         self,
         show: bool,
         tracks: List[Track],
-        enemy_class: int,
+        target_class: int,
         model_loaded: bool,
     ) -> None:
         if not show or not model_loaded:
@@ -91,7 +91,7 @@ class BoxOverlay:
         active_ids = set()
 
         for t in tracks:
-            if enemy_class != -1 and t.cls_id != enemy_class:
+            if target_class != -1 and t.cls_id != target_class:
                 continue
             active_ids.add(t.track_id)
 

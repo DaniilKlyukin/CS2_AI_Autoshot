@@ -1,17 +1,17 @@
-from .models import AutoshotConfig, Detection
+from .models import TargetAssistConfig, Detection
 
 
-def is_crosshair_on_enemy(
+def is_center_on_target(
     detections: list[Detection],
     crop_size: int,
-    enemy_class: int,
-    cfg: AutoshotConfig,
+    target_class: int,
+    cfg: TargetAssistConfig,
 ) -> bool:
     cx = cy = crop_size / 2.0
-    zone = cfg.aim_zone
+    zone = cfg.focus_zone
 
     for cls_id, _conf, x1, y1, x2, y2 in detections:
-        if enemy_class != -1 and cls_id != enemy_class:
+        if target_class != -1 and cls_id != target_class:
             continue
 
         w = x2 - x1

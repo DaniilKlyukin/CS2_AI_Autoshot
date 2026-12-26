@@ -1,4 +1,4 @@
-path: E:\Other\CS2_Autoshot\dataset
+path: E:\Other\TargetAssist\dataset
 train: images/train
 val: images/val
 nc: 2

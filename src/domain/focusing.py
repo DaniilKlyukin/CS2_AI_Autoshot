@@ -2,7 +2,7 @@ import math
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from src.domain.models import AimConfig, Detection
+from src.domain.models import Detection, FocusConfig
 
 
 @dataclass
@@ -15,21 +15,20 @@ class _Target:
     vy: float = 0.0
 
 
-class AimController:
-    """Stateful.
+class FocusController:
+    """Контроллер плавного наведения центра экрана на цель.
 
-    Что решает по сравнению со stateless-функцией:
-      * гистерезис: не прыгает между двумя близкими врагами;
-      * confirm_frames: одиночная ложная детекция не дёргает прицел;
-      * EMA-скорость + экстраполяция: компенсирует задержку детекции;
-      * max_step_ratio: защита от «телепорта» прицела;
-      * deadzone_px: не дрожит при микро-отклонениях;
-      * EMA на целевую точку: хитбокс head/torso больше не «дышит»;
-      * плавное затухание при потере цели;
-      * FOV считается по центру бокса, а не по хитбоксу.
+    Обеспечивает:
+      * гистерезис выбора цели (без переключений между близкими объектами);
+      * подтверждение цели перед движением (settle_frames);
+      * EMA-скорость + экстраполяцию для компенсации задержки детекции;
+      * ограничение шага (max_step_ratio);
+      * мёртвую зону (deadzone_px);
+      * EMA на целевую точку;
+      * плавное затухание при потере цели.
     """
 
-    def __init__(self, cfg: AimConfig) -> None:
+    def __init__(self, cfg: FocusConfig) -> None:
         self.cfg = cfg
         self._target: Optional[_Target] = None
         self._smooth_x = 0.0
@@ -48,62 +47,55 @@ class AimController:
         self._has_smooth = False
         self._confirm = 0
 
-    # ---------- helpers ----------
-
-    def _aim_point(self, x1: float, y1: float, x2: float, y2: float) -> Tuple[float, float]:
+    def _focus_point(self, x1: float, y1: float, x2: float, y2: float) -> Tuple[float, float]:
         h = y2 - y1
         tx = (x1 + x2) * 0.5
-        if self.cfg.aim_zone == "head":
+        if self.cfg.focus_zone == "head":
             ty = y1 + h * 0.16
-        elif self.cfg.aim_zone == "full":
+        elif self.cfg.focus_zone == "full":
             ty = (y1 + y2) * 0.5
-        else:  # "torso"
+        else:
             ty = y1 + h * 0.35
         return tx, ty
 
     def _score(
         self,
         det: Detection,
-        enemy_class: int,
+        target_class: int,
         cx: float,
         cy: float,
     ) -> Optional[Tuple[float, float, float, float, float]]:
         cls_id, conf, x1, y1, x2, y2 = det
-        if enemy_class != -1 and cls_id != enemy_class:
+        if target_class != -1 and cls_id != target_class:
             return None
 
-        # FOV по центру бокса (а не по точке хитбокса)
         bcx = (x1 + x2) * 0.5
         bcy = (y1 + y2) * 0.5
-        if math.hypot(bcx - cx, bcy - cy) > self.cfg.fov_radius:
+        if math.hypot(bcx - cx, bcy - cy) > self.cfg.scan_radius:
             return None
 
-        tx, ty = self._aim_point(x1, y1, x2, y2)
+        tx, ty = self._focus_point(x1, y1, x2, y2)
         dist = math.hypot(tx - cx, ty - cy)
-
-        # Штраф за низкую уверенность (не тащимся к «мусорной» детекции)
         score = dist * (1.0 + (1.0 - float(conf)) * 0.3)
         return score, tx, ty, x2 - x1, y2 - y1
 
-    def pick(
+    def select(
         self,
         detections: List[Detection],
-        enemy_class: int,
+        target_class: int,
         cx: float,
         cy: float,
     ) -> Optional[_Target]:
         candidates: List[Tuple[float, float, float, float, float]] = []
         for det in detections:
-            res = self._score(det, enemy_class, cx, cy)
+            res = self._score(det, target_class, cx, cy)
             if res is not None:
                 candidates.append(res)
-
         if not candidates:
             return None
 
         candidates.sort(key=lambda c: c[0])
 
-        # Гистерезис: если текущая цель всё ещё в списке и не хуже лучшей на hyst% — держим её
         if self._target is not None:
             best_score = candidates[0][0]
             hyst = getattr(self.cfg, "hysteresis_ratio", 1.25)
@@ -116,32 +108,27 @@ class AimController:
         _, tx, ty, w, h = candidates[0]
         return _Target(tx, ty, w, h)
 
-    # ---------- основной шаг ----------
-
     def compute_step(
         self,
         detections: List[Detection],
         crop_size: int,
-        enemy_class: int,
+        target_class: int,
         dt: float = 1.0 / 60.0,
     ) -> Optional[Tuple[float, float]]:
         if not self.cfg.enabled:
             return None
 
         cx = cy = crop_size * 0.5
-        picked = self.pick(detections, enemy_class, cx, cy)
-
+        picked = self.select(detections, target_class, cx, cy)
         if picked is None:
             return self._decay()
 
-        # Подтверждение цели
-        confirm_needed = int(getattr(self.cfg, "confirm_frames", 2))
-        if confirm_needed > 1:
+        settle = int(getattr(self.cfg, "settle_frames", 2))
+        if settle > 1:
             self._confirm += 1
-            if self._confirm < confirm_needed:
+            if self._confirm < settle:
                 return (0.0, 0.0)
 
-        # EMA-скорость + экстраполяция на полкдра вперёд
         tx, ty = picked.tx, picked.ty
         if self._target is not None:
             dt_safe = max(dt, 1e-3)
@@ -152,10 +139,8 @@ class AimController:
             picked.vy = self._target.vy * (1.0 - a) + nvy * a
             tx += picked.vx * dt * 0.5
             ty += picked.vy * dt * 0.5
-
         self._target = picked
 
-        # EMA на целевую точку — сглаживает дрожание хитбокса
         if not self._has_smooth:
             self._tgt_sx, self._tgt_sy = tx, ty
             self._has_smooth = True
@@ -166,16 +151,14 @@ class AimController:
         dx = self._tgt_sx - cx
         dy = self._tgt_sy - cy
 
-        # Мёртвая зона по каждой оси
         dz = float(getattr(self.cfg, "deadzone_px", 1.5))
         if abs(dx) < dz:
             dx = 0.0
         if abs(dy) < dz:
             dy = 0.0
 
-        # Ограничение максимального шага
         max_step = max(
-            self.cfg.fov_radius * float(getattr(self.cfg, "max_step_ratio", 0.15)),
+            self.cfg.scan_radius * float(getattr(self.cfg, "max_step_ratio", 0.15)),
             8.0,
         )
         raw = math.hypot(dx, dy)
@@ -184,14 +167,12 @@ class AimController:
             dx *= k
             dy *= k
 
-        # EMA на выходе
         s = self.cfg.smooth
         self._smooth_x = self._smooth_x * (1.0 - s) + dx * s
         self._smooth_y = self._smooth_y * (1.0 - s) + dy * s
 
         move_x = self._smooth_x * self.cfg.speed_scale
         move_y = self._smooth_y * self.cfg.speed_scale
-
         if math.hypot(move_x, move_y) < 1.0:
             return (0.0, 0.0)
         return (move_x, move_y)
@@ -207,32 +188,3 @@ class AimController:
             self._has_smooth = False
             return (0.0, 0.0)
         return (self._smooth_x, self._smooth_y)
-
-
-# ---------- Backward-compatible wrappers (deprecated) ----------
-
-def pick_best_target(
-    detections: List[Detection],
-    crop_size: int,
-    enemy_class: int,
-    cfg: AimConfig,
-) -> Optional[Tuple[float, float]]:
-    """Deprecated. Используйте AimController.compute_step."""
-    ctrl = AimController(cfg)
-    cx = cy = crop_size / 2.0
-    picked = ctrl.pick(detections, enemy_class, cx, cy)
-    if picked is None:
-        return None
-    return (picked.tx - cx, picked.ty - cy)
-
-
-def compute_aim_step(
-    detections: List[Detection],
-    crop_size: int,
-    enemy_class: int,
-    cfg: AimConfig,
-    dt: float = 1.0 / 60.0,
-) -> Optional[Tuple[float, float]]:
-    """Deprecated. Используйте AimController.compute_step."""
-    ctrl = AimController(cfg)
-    return ctrl.compute_step(detections, crop_size, enemy_class, dt=dt)

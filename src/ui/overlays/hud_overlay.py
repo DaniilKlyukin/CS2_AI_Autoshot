@@ -9,7 +9,7 @@ class HudOverlay:
     def __init__(self, root: tk.Tk, ui_cfg):
         self.ui_cfg = ui_cfg
         self.win = tk.Toplevel(root)
-        self.win.title("CS2 HUD")
+        self.win.title(" HUD")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", ui_cfg.hud_opacity)
@@ -27,7 +27,7 @@ class HudOverlay:
         container = tk.Frame(self.win, bg="#111318", highlightbackground="#2b303b", highlightthickness=1, padx=10, pady=8)
         container.pack(fill="both", expand=True)
 
-        header = tk.Label(container, text="CS2 AI AUTOSHOT", fg="#8b949e", bg="#111318", font=("Segoe UI", 8, "bold"))
+        header = tk.Label(container, text=" AI AUTOSHOT", fg="#8b949e", bg="#111318", font=("Segoe UI", 8, "bold"))
         header.pack(anchor="w")
 
         self.lbl_auto = tk.Label(container, text="AUTOSHOT: OFF", fg="#8b949e", bg="#111318", font=("Consolas", 10, "bold"))
@@ -87,7 +87,7 @@ class HudOverlay:
             return
 
         zone_map = {"torso": "ТОРС", "head": "ГОЛОВА", "full": "ВЕСЬ"}
-        z_txt = zone_map.get(status.aim_zone, status.aim_zone)
+        z_txt = zone_map.get(status.focus_zone, status.focus_zone)
         move_txt = " | WASD-STOP" if status.stop_on_move else ""
 
         if status.auto_check:
@@ -102,9 +102,9 @@ class HudOverlay:
         else:
             self.lbl_aim.config(text="AIM: OFF", fg="#78828c")
 
-        if status.enemy_class == 0:
+        if status.target_class == 0:
             self.lbl_target.config(text="ЦЕЛЬ: CT (Спецназ)", fg="#40c4ff")
-        elif status.enemy_class == 1:
+        elif status.target_class == 1:
             self.lbl_target.config(text="ЦЕЛЬ: T (Террористы)", fg="#ff5252")
         else:
             self.lbl_target.config(text="ЦЕЛЬ: ВСЕ (FFA / DM)", fg="#ffd740")
@@ -127,9 +127,9 @@ class HudOverlay:
 
         aim_key = hotkeys.toggle_aim.upper() if hasattr(hotkeys, 'toggle_aim') and hotkeys.toggle_aim else "F11"
         keys_text = (
-            f"[{hotkeys.toggle_autoshot.upper()}] Авто   [{aim_key}] Аим\n"
+            f"[{hotkeys.toggle_assist.upper()}] Авто   [{aim_key}] Аим\n"
             f"[{hotkeys.switch_enemy.upper()}] Цель   [{hotkeys.toggle_debug.upper()}] Рамки\n"
-            f"[{hotkeys.hold_trigger.upper()}] Зажим  [{hotkeys.screenshot.upper()}] Снимок\n"
+            f"[{hotkeys.hold_activate.upper()}] Зажим  [{hotkeys.screenshot.upper()}] Снимок\n"
             f"[{hotkeys.toggle_record.upper()}] АвтоЗап [{hotkeys.switch_record_mode.upper()}] Папка\n"
             f"[{hotkeys.toggle_radar.upper()}] Радар  [{hotkeys.toggle_hud.upper()}] HUD\n"
             f"[{hotkeys.toggle_panel.upper()}] Меню"

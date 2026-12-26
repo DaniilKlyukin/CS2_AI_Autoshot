@@ -25,27 +25,27 @@ class ModelConfig:
 
 
 @dataclass
-class AutoshotConfig:
-    shoot_cooldown: float = 0.12
+class TargetAssistConfig:
+    activate_cooldown: float = 0.12
     key_press_delay: float = 0.45
     hitbox_shrink_x: float = 0.12
     hitbox_shrink_y: float = 0.04
     min_width_for_shrink: int = 18
-    aim_zone: str = "torso"
+    focus_zone: str = "torso"
     stop_on_move: bool = False
     confirm_frames: int = 2
-    default_enemy_class: int = 0
+    default_target_class: int = 0
     sounds_dir: str = "assets/sounds"
 
 
 @dataclass
-class AimConfig:
+class FocusConfig:
     enabled: bool = False
-    fov_radius: float = 150.0
+    scan_radius: float = 150.0
     smooth: float = 0.25
     speed_scale: float = 1.0
-    aim_zone: str = "head"
-    auto_fire: bool = True
+    focus_zone: str = "head"
+    auto_activate: bool = True
 
     confirm_frames: int = 2
     deadzone_px: float = 1.5
@@ -67,9 +67,9 @@ class RecorderConfig:
 @dataclass
 class HotkeysConfig:
     screenshot: str = "f1"
-    toggle_autoshot: str = "f2"
+    toggle_assist: str = "f2"
     switch_enemy: str = "f3"
-    hold_trigger: str = "f4"
+    hold_activate: str = "f4"
     toggle_debug: str = "f5"
     toggle_hud: str = "f6"
     toggle_panel: str = "f7"
@@ -118,8 +118,8 @@ class TrainConfig:
 class AppConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
-    autoshot: AutoshotConfig = field(default_factory=AutoshotConfig)
-    aim: AimConfig = field(default_factory=AimConfig)
+    autoshot: TargetAssistConfig = field(default_factory=TargetAssistConfig)
+    aim: FocusConfig = field(default_factory=FocusConfig)
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     hotkeys: HotkeysConfig = field(default_factory=HotkeysConfig)
     ui: UiConfig = field(default_factory=UiConfig)
@@ -130,7 +130,7 @@ class AppConfig:
 @dataclass
 class EngineStatus:
     auto_check: bool
-    enemy_class: int
+    target_class: int
     show_predictions: bool
     show_boxes: bool
     detections: List[Detection]
@@ -144,7 +144,7 @@ class EngineStatus:
     latency_ms: float
     crop_size: int
     radar_visible: bool
-    aim_zone: str
+    focus_zone: str
     stop_on_move: bool
     trigger_held: bool = False
     tracks: List["Track"] = field(default_factory=list)

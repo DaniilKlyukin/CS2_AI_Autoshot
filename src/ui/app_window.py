@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
-from src.application.autoshot_service import AutoshotService
+from src.application.assist_service import AssistService
 from src.application.radar_service import RadarService
 from src.domain.models import AppConfig
 from src.domain.ports import (
@@ -23,13 +23,13 @@ from src.ui.tabs.training_tab import TrainingTab
 from src.ui.tabs.video_tab import VideoTab
 
 
-class AutoshotAppWindow:
+class TargetAssistAppWindow:
     def __init__(
         self,
         cfg: AppConfig,
         config_path: str,
         save_config: Callable[[], None],
-        autoshot: AutoshotService,
+        autoshot: AssistService,
         radar: RadarService,
         input_port: InputPort,
         debug_view: DebugViewPort,
@@ -49,7 +49,7 @@ class AutoshotAppWindow:
         self.audio_port = audio_port
 
         self.root = tk.Tk()
-        self.root.title("CS2 AI Autoshot — Панель управления")
+        self.root.title(" AI TargetAssist — Панель управления")
         self.root.geometry("740x650")
         self.root.minsize(700, 600)
         self.root.resizable(True, True)
@@ -128,7 +128,7 @@ class AutoshotAppWindow:
         self.box_overlay.sync(
             st.show_boxes,
             getattr(st, "tracks", []),
-            st.enemy_class,
+            st.target_class,
             st.model_loaded,
         )
 

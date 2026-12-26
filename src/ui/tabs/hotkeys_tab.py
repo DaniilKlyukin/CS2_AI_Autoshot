@@ -10,9 +10,9 @@ from src.ui.widgets import LabeledSlider
 
 class HotkeysTab:
     HOTKEY_LABELS = [
-        ("toggle_autoshot", "Вкл/Выкл автовыстрел"),
+        ("toggle_assist", "Вкл/Выкл автовыстрел"),
         ("switch_enemy", "Сменить цель (CT / T)"),
-        ("hold_trigger", "Выстрел по удержанию"),
+        ("hold_activate", "Выстрел по удержанию"),
         ("toggle_debug", "Рамки ИИ поверх игры"),
         ("toggle_hud", "Скрыть/Показать HUD"),
         ("toggle_panel", "Скрыть/Показать меню"),

@@ -7,9 +7,9 @@ from src.adapters.input_win import WinInputAdapter
 from src.adapters.media_store import MediaStore
 from src.adapters.shell_win import WinShellAdapter
 from src.adapters.sound_pygame import PygameSoundBank
-from src.application.autoshot_service import AutoshotService
+from src.application.assist_service import AssistService
 from src.application.radar_service import RadarService
-from src.ui.app_window import AutoshotAppWindow
+from src.ui.app_window import TargetAssistAppWindow
 from src.ui.win32_helpers import enable_dpi_awareness
 
 
@@ -38,7 +38,7 @@ def build_app():
     shell = WinShellAdapter()
     audio_port = WasapiLoopbackAdapter(cfg.sound_radar)
 
-    autoshot = AutoshotService(
+    autoshot = AssistService(
         cfg=cfg,
         grabber=grabber,
         detector_factory=detector_factory,
@@ -54,7 +54,7 @@ def build_app():
         input_port=input_port,
     )
 
-    return AutoshotAppWindow(
+    return TargetAssistAppWindow(
         cfg=cfg,
         config_path="config.yaml",
         save_config=lambda: save_config(cfg, "config.yaml"),

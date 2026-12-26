@@ -16,12 +16,12 @@ from src.domain.ports import (
     ScreenGrabberPort,
     SoundPort,
 )
-from src.domain.aiming import AimController
+from src.domain.focusing import FocusController
 from src.domain.tracking import BoxTracker, Track
-from src.domain.targeting import is_crosshair_on_enemy
+from src.domain.targeting import is_center_on_target
 
 
-class AutoshotService:
+class AssistService:
     def __init__(
         self,
         cfg,
@@ -57,7 +57,7 @@ class AutoshotService:
         self.auto_check = False
         self.show_predictions = False
         self.show_boxes = False
-        self.enemy_class = cfg.autoshot.default_enemy_class
+        self.target_class = cfg.autoshot.default_target_class
         self.aim_enabled = getattr(cfg, "aim", None) and cfg.aim.enabled
         self.recording = False
         self.record_mode = cfg.recorder.mode if cfg.recorder.mode in RECORD_MODES else "ct"
@@ -76,7 +76,7 @@ class AutoshotService:
             create_threshold=0.50,
             keep_threshold=0.35,
         )
-        self._aim = AimController(cfg.aim)
+        self._aim = FocusController(cfg.aim)
         self._last_frame_ts = time.perf_counter()
         self._last_tracks: List[Track] = []
 
@@ -110,7 +110,7 @@ class AutoshotService:
         with self._lock:
             return EngineStatus(
                 auto_check=self.auto_check,
-                enemy_class=self.enemy_class,
+                target_class=self.target_class,
                 show_predictions=self.show_predictions,
                 show_boxes=self.show_boxes,
                 detections=list(self.last_detections),
@@ -118,7 +118,7 @@ class AutoshotService:
                 recording=self.recording,
                 record_mode=self.record_mode,
                 recorded_count=self.recorded_count,
-                trigger_held=self.input_port.is_pressed(self.cfg.hotkeys.hold_trigger),
+                trigger_held=self.input_port.is_pressed(self.cfg.hotkeys.hold_activate),
                 hud_visible=self.hud_visible,
                 panel_visible=self.panel_visible,
                 model_loaded=self._detector is not None,
@@ -126,12 +126,12 @@ class AutoshotService:
                 latency_ms=self.latency_ms,
                 crop_size=self.grabber.crop_size,
                 radar_visible=self.radar_visible,
-                aim_zone=self.cfg.autoshot.aim_zone,
+                focus_zone=self.cfg.autoshot.focus_zone,
                 stop_on_move=self.cfg.autoshot.stop_on_move,
                 aim_enabled=self.aim_enabled,
             )
 
-    def toggle_autoshot(self):
+    def toggle_assist(self):
         with self._lock:
             self.auto_check = not self.auto_check
             state = self.auto_check
@@ -148,9 +148,9 @@ class AutoshotService:
     def switch_enemy(self):
         order = (0, 1, -1)
         with self._lock:
-            idx = order.index(self.enemy_class) if self.enemy_class in order else 0
-            self.enemy_class = order[(idx + 1) % len(order)]
-            ec = self.enemy_class
+            idx = order.index(self.target_class) if self.target_class in order else 0
+            self.target_class = order[(idx + 1) % len(order)]
+            ec = self.target_class
         self._tracker.reset()
         self._aim.reset()
         if ec == 0:
@@ -281,7 +281,7 @@ class AutoshotService:
                 hk = self.cfg.hotkeys
 
                 can_press_key = (now - key_time_last) >= self.cfg.autoshot.key_press_delay
-                can_shoot = (now - shoot_time_last) >= self.cfg.autoshot.shoot_cooldown
+                can_shoot = (now - shoot_time_last) >= self.cfg.autoshot.activate_cooldown
 
                 shot_key_down = self._safe_pressed(hk.screenshot)
                 if shot_key_down and not shot_key_was_down and (now - shot_last_time) >= 0.10:
@@ -290,9 +290,9 @@ class AutoshotService:
                 shot_key_was_down = shot_key_down
 
                 if can_press_key:
-                    if self._safe_pressed(hk.toggle_autoshot):
+                    if self._safe_pressed(hk.toggle_assist):
                         key_time_last = now
-                        self.toggle_autoshot()
+                        self.toggle_assist()
                     elif self._safe_pressed(hk.switch_enemy):
                         key_time_last = now
                         self.switch_enemy()
@@ -322,7 +322,7 @@ class AutoshotService:
                     auto = self.auto_check
                     show_dbg = self.show_predictions
                     show_bx = self.show_boxes
-                    enemy_cls = self.enemy_class
+                    enemy_cls = self.target_class
                     det = self._detector
                     is_rec = self.recording
                     rec_mode = self.record_mode
@@ -343,7 +343,7 @@ class AutoshotService:
                         self.recorded_count += 1
 
                 smart_rec = is_rec and self.cfg.recorder.smart_only_detected and det is not None
-                trigger_active = auto or self.input_port.is_pressed(hk.hold_trigger)
+                trigger_active = auto or self.input_port.is_pressed(hk.hold_activate)
                 need_infer = trigger_active or show_bx or show_dbg or smart_rec
 
                 if need_infer and det is not None:
@@ -388,7 +388,7 @@ class AutoshotService:
 
                     # 4) автовыстрел — тоже по сглаженным детекциям
                     if trigger_active:
-                        if is_crosshair_on_enemy(smooth_dets, self.grabber.crop_size, enemy_cls, self.cfg.autoshot):
+                        if is_center_on_target(smooth_dets, self.grabber.crop_size, enemy_cls, self.cfg.autoshot):
                             hit_streak += 1
                         else:
                             hit_streak = 0
