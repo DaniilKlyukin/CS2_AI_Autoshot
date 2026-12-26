@@ -16,7 +16,7 @@ class _Target:
 
 
 class AimController:
-    """Stateful аим-контроллер.
+    """Stateful.
 
     Что решает по сравнению со stateless-функцией:
       * гистерезис: не прыгает между двумя близкими врагами;
