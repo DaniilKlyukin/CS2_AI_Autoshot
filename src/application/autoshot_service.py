@@ -18,6 +18,7 @@ from src.domain.ports import (
 )
 from src.domain.aiming import AimController
 from src.domain.tracking import BoxTracker, Track
+from src.domain.targeting import is_crosshair_on_enemy
 
 
 class AutoshotService:

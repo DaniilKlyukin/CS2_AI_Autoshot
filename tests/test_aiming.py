@@ -1,81 +1,187 @@
 import math
 
-from src.domain.aiming import AimController
+import pytest
+
+from src.domain.aiming import AimController, _Target, pick_best_target, compute_aim_step
 from src.domain.models import AimConfig
 
 
-def _det(cls, conf, x1, y1, x2, y2):
-    return (cls, conf, x1, y1, x2, y2)
+def det(cls_id=0, conf=0.9, x1=300, y1=280, x2=340, y2=360):
+    return (cls_id, conf, x1, y1, x2, y2)
+
+
+def make_cfg(**kw):
+    base = dict(
+        enabled=True, fov_radius=150.0, smooth=0.25, speed_scale=1.0,
+        aim_zone="head", auto_fire=True, confirm_frames=1,
+        deadzone_px=1.5, max_step_ratio=0.15, hysteresis_ratio=1.25,
+    )
+    base.update(kw)
+    return AimConfig(**base)
 
 
 def test_disabled_returns_none():
-    cfg = AimConfig(enabled=False)
-    ctrl = AimController(cfg)
-    det = _det(0, 0.9, 300, 300, 340, 420)
-    assert ctrl.compute_step([det], 640, 0) is None
+    ctrl = AimController(make_cfg(enabled=False))
+    assert ctrl.compute_step([det()], 640, 0) is None
 
 
-def test_confirm_frames_blocks_single_detection():
-    cfg = AimConfig(enabled=True, confirm_frames=2, fov_radius=200,
-                    smooth=1.0, deadzone_px=0)
-    ctrl = AimController(cfg)
-    det = _det(0, 0.9, 300, 100, 340, 220)  # хитбокс ty = 100 + 0.16*120 = 119.2
-    # первый кадр — confirm = 1 < 2 → шаг 0
-    step = ctrl.compute_step([det], 640, 0, dt=1 / 60)
-    assert step == (0.0, 0.0)
-    # второй кадр — confirm = 2 → двигаемся вверх (цель выше прицела)
-    step = ctrl.compute_step([det], 640, 0, dt=1 / 60)
-    assert step is not None
-    assert abs(step[0]) < 20
-    assert step[1] < 0
+def test_empty_detections_decay_from_zero():
+    ctrl = AimController(make_cfg(confirm_frames=1))
+    assert ctrl.compute_step([], 640, 0) == (0.0, 0.0)
+    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
+    assert ctrl._has_smooth is False
 
 
-def test_target_outside_fov_ignored():
-    cfg = AimConfig(enabled=True, fov_radius=50, confirm_frames=1)
-    ctrl = AimController(cfg)
-    # бокс далеко от центра (320, 320) — центр (600, 600)
-    det = _det(0, 0.9, 580, 580, 620, 620)
-    step = ctrl.compute_step([det], 640, 0)
-    assert step == (0.0, 0.0) or step is None
+def test_decay_reduces_smooth_until_zero():
+    ctrl = AimController(make_cfg(confirm_frames=1))
+    ctrl._smooth_x = 100.0
+    ctrl._smooth_y = 100.0
+    ctrl._has_smooth = True
+    out = ctrl.compute_step([], 640, 0)
+    assert out == pytest.approx((70.0, 70.0))
+    assert ctrl._smooth_x == pytest.approx(70.0)
+    for _ in range(25):
+        ctrl.compute_step([], 640, 0)
+    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
+    assert ctrl._has_smooth is False
 
 
-def test_max_step_limited():
-    cfg = AimConfig(
-        enabled=True, fov_radius=200, confirm_frames=1,
-        smooth=1.0, max_step_ratio=0.1, deadzone_px=0,
-    )
-    ctrl = AimController(cfg)
-    # цель далеко в FOV, но шаг ограничен 200*0.1 = 20px
-    det = _det(0, 0.9, 450, 450, 490, 620)
-    step = ctrl.compute_step([det], 640, 0, dt=1 / 60)
-    assert step is not None
-    assert math.hypot(step[0], step[1]) <= 20.5  # +0.5 на округление EMA
+def test_reset_clears_all_state():
+    ctrl = AimController(make_cfg())
+    ctrl._target = _Target(1, 2, 3, 4)
+    ctrl._smooth_x = ctrl._smooth_y = 5.0
+    ctrl._tgt_sx = ctrl._tgt_sy = 7.0
+    ctrl._has_smooth = True
+    ctrl._confirm = 3
+    ctrl.reset()
+    assert ctrl._target is None
+    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
+    assert ctrl._tgt_sx == 0.0 and ctrl._tgt_sy == 0.0
+    assert ctrl._has_smooth is False
+    assert ctrl._confirm == 0
+
+
+def test_class_filter_and_minus_one():
+    ctrl = AimController(make_cfg())
+    d1 = det(cls_id=1, x1=310, y1=310, x2=330, y2=330)
+    assert ctrl.pick([d1], 0, 320, 320) is None
+    assert ctrl.pick([d1], 1, 320, 320) is not None
+    assert ctrl.pick([d1], -1, 320, 320) is not None
+
+
+def test_fov_uses_box_center_not_aim_point():
+    ctrl = AimController(make_cfg(fov_radius=50.0, aim_zone="head"))
+    d = det(x1=300, y1=350, x2=340, y2=450)
+    assert ctrl.pick([d], 0, 320, 320) is None
+    d2 = det(x1=300, y1=300, x2=340, y2=380)
+    assert ctrl.pick([d2], 0, 320, 320) is not None
 
 
 def test_hysteresis_keeps_current_target():
-    cfg = AimConfig(
-        enabled=True, fov_radius=250, confirm_frames=1,
-        hysteresis_ratio=1.30, smooth=1.0, deadzone_px=0,
-    )
-    ctrl = AimController(cfg)
-    # две цели: A чуть левее центра, B чуть правее
-    a = _det(0, 0.9, 280, 280, 310, 400)  # центр x=295
-    b = _det(0, 0.9, 330, 280, 360, 400)  # центр x=345
-    # первый кадр: выбирается ближайшая (A)
-    ctrl.compute_step([a, b], 640, 0)
+    ctrl = AimController(make_cfg(fov_radius=300.0, hysteresis_ratio=1.25))
+    a = det(x1=80, y1=300, x2=120, y2=380)
+    b = det(x1=300, y1=100, x2=340, y2=180)
+    ctrl._target = _Target(tx=100.0, ty=312.8, w=40.0, h=80.0)
+    picked = ctrl.pick([a, b], 0, 320, 320)
+    assert picked is not None
+    assert picked.tx == pytest.approx(100.0)
+    assert picked.ty == pytest.approx(312.8)
+
+
+def test_hysteresis_breaks_when_current_target_too_worse():
+    ctrl = AimController(make_cfg(fov_radius=300.0, hysteresis_ratio=1.25))
+    a = det(x1=80, y1=300, x2=120, y2=380)
+    b = det(x1=300, y1=310, x2=340, y2=390)
+    ctrl._target = _Target(tx=100.0, ty=312.8, w=40.0, h=80.0)
+    picked = ctrl.pick([a, b], 0, 320, 320)
+    assert picked is not None
+    assert picked.tx == pytest.approx(320.0)
+
+
+@pytest.mark.parametrize("zone,expected_ty", [
+    ("head", 280 + 80 * 0.16),
+    ("torso", 280 + 80 * 0.35),
+    ("full", (280 + 360) / 2.0),
+])
+def test_aim_point_zones(zone, expected_ty):
+    ctrl = AimController(make_cfg(aim_zone=zone))
+    tx, ty = ctrl._aim_point(300, 280, 340, 360)
+    assert tx == pytest.approx(320.0)
+    assert ty == pytest.approx(expected_ty)
+
+
+def test_confirm_frames_blocks_first_frame():
+    ctrl = AimController(make_cfg(confirm_frames=2))
+    d = det()
+    s1 = ctrl.compute_step([d], 640, 0)
+    assert s1 == (0.0, 0.0)
+    assert ctrl._confirm == 1
+    assert ctrl._target is None
+    s2 = ctrl.compute_step([d], 640, 0)
+    assert s2 != (0.0, 0.0)
+    assert ctrl._confirm == 2
     assert ctrl._target is not None
-    initial_x = ctrl._target.tx
-    # второй кадр: A чуть сдвинулась, B — на месте
-    a2 = _det(0, 0.9, 290, 280, 320, 400)  # x=305
-    ctrl.compute_step([a2, b], 640, 0)
-    # не должны переключиться на B (если A осталась в допуске)
-    assert abs(ctrl._target.tx - 305) < 5 or abs(ctrl._target.tx - 295) < 5
 
 
-def test_confirm_frames_default_works():
-    # дефолтный AimConfig с новыми полями не падает
-    cfg = AimConfig(enabled=True)
-    ctrl = AimController(cfg)
-    det = _det(0, 0.9, 300, 300, 340, 420)
-    ctrl.compute_step([det], 640, 0)
-    assert True
+def test_confirm_not_reset_on_target_switch_documents_bug():
+    ctrl = AimController(make_cfg(confirm_frames=2, fov_radius=300.0))
+    a = det(x1=300, y1=280, x2=340, y2=360)
+    ctrl.compute_step([a], 640, 0)
+    ctrl.compute_step([a], 640, 0)
+    assert ctrl._confirm == 2
+
+    b = det(x1=500, y1=280, x2=540, y2=360)
+    step = ctrl.compute_step([b], 640, 0)
+    assert step != (0.0, 0.0)
+
+
+def test_deadzone_zeroes_small_offset():
+    ctrl = AimController(make_cfg(deadzone_px=5.0, aim_zone="torso"))
+    d = det(x1=300, y1=318, x2=340, y2=328)
+    out = ctrl.compute_step([d], 640, 0)
+    assert out == (0.0, 0.0)
+    assert ctrl._smooth_x == 0.0 and ctrl._smooth_y == 0.0
+
+
+def test_max_step_is_clamped():
+    ctrl = AimController(make_cfg(
+        fov_radius=300.0, max_step_ratio=0.1, confirm_frames=1, aim_zone="head",
+    ))
+    d = det(x1=300, y1=500, x2=340, y2=580)
+    step = ctrl.compute_step([d], 640, 0)
+    assert step == pytest.approx((0.0, 7.5))
+    assert step[1] < 48.0
+
+
+def test_velocity_extrapolation_moves_ahead():
+    ctrl = AimController(make_cfg(confirm_frames=1, deadzone_px=0.0))
+    d1 = det(x1=300, y1=280, x2=340, y2=360)
+    ctrl.compute_step([d1], 640, 0, dt=1.0 / 60.0)
+    d2 = det(x1=310, y1=280, x2=350, y2=360)
+    ctrl.compute_step([d2], 640, 0, dt=1.0 / 60.0)
+    assert ctrl._target.vx == pytest.approx(210.0)
+    assert ctrl._tgt_sx == pytest.approx(323.525, rel=1e-3)
+
+
+def test_decay_does_not_apply_speed_scale_documents_inconsistency():
+    ctrl = AimController(make_cfg(speed_scale=2.0, confirm_frames=1))
+    ctrl._smooth_x = 100.0
+    ctrl._smooth_y = 0.0
+    out = ctrl.compute_step([], 640, 0)
+    assert out == pytest.approx((70.0, 0.0))
+
+
+def test_pick_best_target_wrapper():
+    cfg = make_cfg(aim_zone="head")
+    d = det(x1=300, y1=280, x2=340, y2=360)
+    out = pick_best_target([d], 640, 0, cfg)
+    assert out is not None
+    assert out[0] == pytest.approx(0.0)
+    assert out[1] == pytest.approx(-27.2)
+
+
+def test_compute_aim_step_wrapper():
+    cfg = make_cfg(confirm_frames=1)
+    d = det()
+    out = compute_aim_step([d], 640, 0, cfg, dt=1.0 / 60.0)
+    assert out is not None and out != (0.0, 0.0)
